@@ -7,6 +7,7 @@ import {
   GlassSwitch,
 } from '@glass-hq/liquid-glass/react';
 import {
+  Calendar as CalendarIcon,
   ChevronDown,
   Eye,
   EyeOff,
@@ -16,14 +17,17 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createEventApi } from '../lib/api';
 import {
   buildTimeRows,
+  formatDateJa,
   formatDateShortJa,
   getMonthDates,
   getMonthWeekends,
   minutesToHHMM,
+  parseIsoDate,
+  toIsoDate,
 } from '../lib/dates';
 import {
   DEFAULT_PERIODS,
@@ -34,7 +38,6 @@ import {
   type ScheduleGranularity,
   type TimeConfig,
 } from '../types';
-import { AppleDeadlinePicker } from './AppleDeadlinePicker';
 import { GlassTimePicker } from './GlassTimePicker';
 import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
@@ -65,6 +68,18 @@ function marksFromDates(dates: string[]): Record<string, Availability> {
   const m: Record<string, Availability> = {};
   for (const d of dates) m[d] = 'ok';
   return m;
+}
+
+function addDaysFromToday(days: number): string {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+  return toIsoDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
+}
+
+function shiftIsoDate(iso: string, days: number): string {
+  const { year, month, day } = parseIsoDate(iso);
+  const d = new Date(year, month - 1, day + days);
+  return toIsoDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 
 export function CreateEventView({
@@ -108,10 +123,12 @@ export function CreateEventView({
   );
 
   // Advanced options
+  const calendarSectionRef = useRef<HTMLElement | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [advancedSettledOpen, setAdvancedSettledOpen] = useState(false);
   const [allowMaybe, setAllowMaybe] = useState(() => initialTemplate?.allowMaybe ?? true);
   const [deadline, setDeadline] = useState('');
+  const [pickingDeadline, setPickingDeadline] = useState(false);
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -121,6 +138,15 @@ export function CreateEventView({
       setAdvancedSettledOpen(false);
     }
   }, [advancedOpen]);
+
+  useEffect(() => {
+    if (!pickingDeadline) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPickingDeadline(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pickingDeadline]);
 
   const advancedSummary = useMemo(() => {
     const parts: string[] = [allowMaybe ? '△許可' : '△不可'];
@@ -154,6 +180,43 @@ export function CreateEventView({
     () => Object.keys(candidateMarks).sort(),
     [candidateMarks],
   );
+
+  const deadlinePresets = useMemo(() => {
+    const todayIso = addDaysFromToday(0);
+    const list: { label: string; iso: string }[] = [
+      { label: '3日後', iso: addDaysFromToday(3) },
+      { label: '1週間後', iso: addDaysFromToday(7) },
+    ];
+    if (selectedDates.length > 0) {
+      const dayBefore = shiftIsoDate(selectedDates[0], -1);
+      if (dayBefore >= todayIso && !list.some((p) => p.iso === dayBefore)) {
+        list.push({ label: '候補日の前日', iso: dayBefore });
+      }
+    }
+    return list;
+  }, [selectedDates]);
+
+  const togglePickingDeadline = () => {
+    setPickingDeadline((prev) => {
+      const next = !prev;
+      if (next) {
+        if (leftTab !== 'dates') setLeftTab('dates');
+        if (deadline) setMonth(deadline.slice(0, 7));
+        // On narrow screens where calendar sits above the form, scroll calendar gently into view
+        if (window.innerWidth < 1024) {
+          calendarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSelectDeadline = (iso: string) => {
+    setDeadline(iso);
+    if (iso) {
+      setMonth(iso.slice(0, 7));
+    }
+  };
 
   const timeConfig: TimeConfig = useMemo(
     () => ({
@@ -249,9 +312,14 @@ export function CreateEventView({
     <main className="mx-auto w-full max-w-[1060px] px-4 pt-1 pb-16 sm:px-8">
       <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-10">
         {/* Left: Double-Bezel Liquid Calendar (or Live Time-Grid Preview) */}
-        <section className="w-full flex-1 lg:max-w-[616px]">
+        <section ref={calendarSectionRef} className="w-full flex-1 lg:max-w-[616px]">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-1">
-            {granularity === 'date' ? (
+            {pickingDeadline ? (
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#c92a2a]">
+                <span className="h-2 w-2 rounded-full bg-[#e0342d]" />
+                <span>回答締切日を選ぶモード（タップで赤い水滴を配置・候補日は変更されません）</span>
+              </span>
+            ) : granularity === 'date' ? (
               <span className="text-[13px] font-medium text-[#5e605c]">
                 候補日をなぞって選択（未選択なら全日自由）
               </span>
@@ -268,7 +336,7 @@ export function CreateEventView({
               </GlassSegmented>
             )}
 
-            {leftTab === 'dates' && (
+            {leftTab === 'dates' && !pickingDeadline && (
               <GlassGroup spacing={6} className="inline-flex items-center gap-2">
                 <GlassButton
                   type="button"
@@ -288,13 +356,17 @@ export function CreateEventView({
             )}
           </div>
 
-          {leftTab === 'dates' || granularity === 'date' ? (
+          {leftTab === 'dates' || granularity === 'date' || pickingDeadline ? (
             <LiquidCalendar
               mode="create"
               month={month}
               onMonthChange={setMonth}
               marks={candidateMarks}
               onChangeMarks={setCandidateMarks}
+              deadline={deadline || null}
+              pickingDeadline={pickingDeadline}
+              onSelectDeadline={handleSelectDeadline}
+              onFinishPickingDeadline={() => setPickingDeadline(false)}
               statusText={
                 selectedDates.length === 0
                   ? granularity === 'date'
@@ -327,9 +399,11 @@ export function CreateEventView({
           <div className="mt-3.5 px-1">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87]">
               <span>
-                {leftTab === 'preview'
-                  ? '回答者に見せる時間枠をそのままなぞって試せます'
-                  : 'ドラッグで連続選択 · 月を切り替えて複数月の候補日も追加可能'}
+                {pickingDeadline
+                  ? '日付をタップして締切日を指定 · 同じ日を再タップで解除 · Escで終了'
+                  : leftTab === 'preview'
+                    ? '回答者に見せる時間枠をそのままなぞって試せます'
+                    : 'ドラッグで連続選択 · 月を切り替えて複数月の候補日も追加可能'}
               </span>
               {selectedDates.length > 0 && granularity !== 'date' && (
                 <span className="tabular-nums text-[#5e605c]">
@@ -650,20 +724,109 @@ export function CreateEventView({
                       />
                     </div>
 
-                    {/* Row 2: Custom OS-independent Apple Deadline Date Picker */}
+                    {/* Row 2: Main-calendar Deadline Picker Trigger */}
                     <div
-                      className={`transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      className={`px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         advancedOpen
                           ? 'translate-y-0 opacity-100 delay-[60ms]'
                           : '-translate-y-1.5 opacity-0 delay-0'
                       }`}
                     >
-                      <AppleDeadlinePicker
-                        value={deadline}
-                        onChange={setDeadline}
-                        candidateDates={selectedDates}
-                        defaultMonth={selectedDates[0]?.slice(0, 7) ?? month}
-                      />
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-medium text-[#17161b]">
+                            回答締切日
+                          </div>
+                          <div
+                            className={`mt-0.5 text-[11.5px] tabular-nums ${
+                              pickingDeadline
+                                ? 'font-medium text-[#c92a2a]'
+                                : deadline
+                                  ? 'font-medium text-[#5e605c]'
+                                  : 'text-[#8a8d87]'
+                            }`}
+                          >
+                            {pickingDeadline
+                              ? 'カレンダーで締切日をタップしてください'
+                              : deadline
+                                ? `${formatDateJa(deadline)} まで`
+                                : '未設定（いつでも回答可）'}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {deadline && (
+                            <button
+                              type="button"
+                              aria-label="締切日を解除"
+                              onClick={() => setDeadline('')}
+                              className="flex h-7 w-7 items-center justify-center rounded-full bg-black/[0.045] text-[#8a8d87] transition-colors hover:bg-black/[0.09] hover:text-[#17161b]"
+                            >
+                              <X className="h-3.5 w-3.5" strokeWidth={2} />
+                            </button>
+                          )}
+                          <GlassButton
+                            type="button"
+                            aria-pressed={pickingDeadline}
+                            aria-label="カレンダーで回答締切日を選ぶ"
+                            tint={pickingDeadline ? '#d42f29' : undefined}
+                            style={
+                              {
+                                ...(pickingDeadline ? { color: '#fefffd' } : {}),
+                                '--lg-button-height': '30px',
+                                '--lg-button-padding': '11px',
+                              } as React.CSSProperties
+                            }
+                            onClick={togglePickingDeadline}
+                            className="text-[12px] font-medium"
+                          >
+                            {pickingDeadline ? (
+                              <span>選択完了</span>
+                            ) : deadline ? (
+                              <>
+                                <span className="h-2 w-2 rounded-full bg-[#e0342d]" />
+                                <span className="tabular-nums">
+                                  {formatDateShortJa(deadline)}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <CalendarIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                <span>カレンダーで選ぶ</span>
+                              </>
+                            )}
+                          </GlassButton>
+                        </div>
+                      </div>
+
+                      {/* Subtle 1-tap shortcuts smoothly revealed while picking deadline */}
+                      <div
+                        className={`accordion-grid ${
+                          pickingDeadline ? 'accordion-open' : 'accordion-closed'
+                        }`}
+                      >
+                        <div className="overflow-hidden">
+                          <div className="flex flex-wrap items-center gap-1.5 pt-2.5">
+                            {deadlinePresets.map((preset) => {
+                              const active = deadline === preset.iso;
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() => handleSelectDeadline(preset.iso)}
+                                  className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 ${
+                                    active
+                                      ? 'bg-[#d42f29] text-[#fefffd] shadow-[0_1px_4px_rgba(212,47,41,0.28)]'
+                                      : 'bg-[#f4f5f2] text-[#5e605c] hover:bg-[#ebedea] hover:text-[#17161b]'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
                     {/* Row 3: Inline Apple Passcode Row */}

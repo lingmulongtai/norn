@@ -613,6 +613,7 @@ export function PollView({
               onInspectSlot={setInspectedBlockId}
               onHoverSlot={setHoveredSlotKey}
               decidedSlot={event.decidedSlot}
+              deadline={event.deadline}
               busyMap={busyMap}
               onHoverBusy={setHoveredBusyKey}
               readOnly={closed}

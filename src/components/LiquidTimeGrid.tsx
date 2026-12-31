@@ -4,6 +4,7 @@ import {
   buildTimeRows,
   makeSlotKey,
   parseIsoDate,
+  toIsoDate,
   WEEKDAYS_JA,
 } from '../lib/dates';
 import type { BufferOnlyCell, MergedBusyBlock } from '../lib/calendarSync';
@@ -88,6 +89,11 @@ export function LiquidTimeGrid({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [pointerNorm, setPointerNorm] = useState({ x: 0.5, y: 0.5, active: false });
+
+  const todayIso = useMemo(() => {
+    const now = new Date();
+    return toIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  }, []);
 
   const timeRows = useMemo(
     () => buildTimeRows(granularity, timeConfig),
@@ -443,12 +449,27 @@ export function LiquidTimeGrid({
               >
                 {candidateDates.map((iso) => {
                   const { md, dow } = formatColHeader(iso);
+                  const isToday = iso === todayIso;
                   return (
                     <div key={iso} className="py-1 text-center">
-                      <div className="text-[12px] font-medium text-[#17161b] tabular-nums sm:text-[13px]">
-                        {md}
+                      <div className="flex items-center justify-center">
+                        <span
+                          className={
+                            isToday
+                              ? 'rounded-full bg-[#17161b] px-2 py-0.5 text-[11.5px] font-semibold text-[#fefffd] tabular-nums sm:text-[12px]'
+                              : 'text-[12px] font-medium text-[#17161b] tabular-nums sm:text-[13px]'
+                          }
+                        >
+                          {md}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-[#8a8d87]">{dow}</div>
+                      <div
+                        className={`text-[11px] ${
+                          isToday ? 'font-semibold text-[#17161b]' : 'text-[#8a8d87]'
+                        }`}
+                      >
+                        {isToday ? `${dow} · 今日` : dow}
+                      </div>
                     </div>
                   );
                 })}

@@ -162,8 +162,50 @@
   animation: gentle-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes droplet-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.58);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.deadline-droplet-paper {
+  background:
+    radial-gradient(circle at 31% 23%, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0.08) 28%, transparent 54%),
+    radial-gradient(circle at 52% 64%, #ea463e 0%, #d42f29 70%, #b5201b 100%);
+  box-shadow:
+    0 4px 12px rgba(212, 47, 41, 0.28),
+    0 1px 3px rgba(181, 32, 27, 0.2),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.48),
+    inset 0 -2px 4px rgba(120, 14, 10, 0.28);
+  animation: droplet-pop 280ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.deadline-droplet-ink {
+  background:
+    radial-gradient(circle at 30% 22%, rgba(255, 255, 255, 0.58) 0%, rgba(255, 200, 196, 0.18) 28%, transparent 54%),
+    radial-gradient(circle at 52% 64%, #ff574d 0%, #e0342d 64%, #b01d18 100%);
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.22),
+    0 4px 14px rgba(0, 0, 0, 0.55),
+    0 1px 6px rgba(255, 76, 66, 0.34),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.56),
+    inset 0 -2px 5px rgba(96, 10, 8, 0.44);
+  animation: droplet-pop 280ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-gentle-in {
+  .animate-gentle-in,
+  .deadline-droplet-paper,
+  .deadline-droplet-ink {
     animation: none;
   }
 }
