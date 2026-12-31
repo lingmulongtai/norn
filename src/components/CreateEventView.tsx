@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createEventApi } from '../lib/api';
+import { createEventApi, updateEventApi } from '../lib/api';
 import {
   buildTimeRows,
   formatDateShortJa,
@@ -44,9 +44,13 @@ import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 
 interface CreateEventViewProps {
+  editingEvent?: PollEvent | null;
+  creatorToken?: string;
   initialTemplate?: PollEvent | null;
   onClearTemplate?: () => void;
-  onCreated: (event: PollEvent, creatorToken: string) => void;
+  onCreated?: (event: PollEvent, creatorToken: string) => void;
+  onUpdated?: (event: PollEvent) => void;
+  onCancelEdit?: () => void;
   onToast: (message: string) => void;
 }
 
@@ -84,24 +88,44 @@ function shiftIsoDate(iso: string, days: number): string {
   return toIsoDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 
+function splitDeadline(raw: string | null | undefined): { date: string; time: string } {
+  if (!raw) return { date: '', time: '23:59' };
+  const date = raw.slice(0, 10);
+  const time = raw.length >= 16 && raw[10] === 'T' ? raw.slice(11, 16) : '23:59';
+  return { date, time };
+}
+
 export function CreateEventView({
+  editingEvent = null,
+  creatorToken,
   initialTemplate = null,
   onClearTemplate,
   onCreated,
+  onUpdated,
+  onCancelEdit,
   onToast,
 }: CreateEventViewProps) {
+  const isEditMode = Boolean(editingEvent);
+  const seed = editingEvent ?? initialTemplate;
+  const initialDeadline = splitDeadline(editingEvent?.deadline);
+  const granularityLocked = Boolean(editingEvent && editingEvent.responses.length > 0);
+
   const [month, setMonth] = useState<string>(
-    () => initialTemplate?.defaultMonth ?? getCurrentMonthIso(),
+    () => seed?.defaultMonth ?? getCurrentMonthIso(),
   );
   const [title, setTitle] = useState(() =>
-    initialTemplate ? `${initialTemplate.title}（コピー）` : '',
+    editingEvent
+      ? editingEvent.title
+      : initialTemplate
+        ? `${initialTemplate.title}（コピー）`
+        : '',
   );
-  const [description, setDescription] = useState(() => initialTemplate?.description ?? '');
+  const [description, setDescription] = useState(() => seed?.description ?? '');
   const [granularity, setGranularity] = useState<ScheduleGranularity>(
-    () => initialTemplate?.granularity ?? 'date',
+    () => seed?.granularity ?? 'date',
   );
   const [candidateMarks, setCandidateMarks] = useState<Record<string, Availability>>(() =>
-    initialTemplate ? marksFromDates(initialTemplate.candidateDates) : {},
+    seed ? marksFromDates(seed.candidateDates) : {},
   );
 
   // Preview tab when time/period granularity is selected
@@ -110,27 +134,29 @@ export function CreateEventView({
 
   // Time configuration
   const [startMinute, setStartMinute] = useState<number>(
-    () => initialTemplate?.timeConfig.startMinute ?? 10 * 60,
+    () => seed?.timeConfig.startMinute ?? 10 * 60,
   );
   const [endMinute, setEndMinute] = useState<number>(
-    () => initialTemplate?.timeConfig.endMinute ?? 21 * 60,
+    () => seed?.timeConfig.endMinute ?? 21 * 60,
   );
   const [stepMinutes, setStepMinutes] = useState<30 | 60 | 120>(
-    () => initialTemplate?.timeConfig.stepMinutes ?? 60,
+    () => seed?.timeConfig.stepMinutes ?? 60,
   );
   const [periods, setPeriods] = useState<PeriodOption[]>(() =>
-    initialTemplate?.timeConfig.periods.length
-      ? initialTemplate.timeConfig.periods.map((p) => ({ ...p }))
+    seed?.timeConfig.periods.length
+      ? seed.timeConfig.periods.map((p) => ({ ...p }))
       : DEFAULT_PERIODS.map((p) => ({ ...p })),
   );
 
   // Advanced options
   const calendarSectionRef = useRef<HTMLElement | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [advancedSettledOpen, setAdvancedSettledOpen] = useState(false);
-  const [allowMaybe, setAllowMaybe] = useState(() => initialTemplate?.allowMaybe ?? true);
-  const [deadlineDate, setDeadlineDate] = useState('');
-  const [deadlineTime, setDeadlineTime] = useState('23:59');
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(editingEvent?.deadline));
+  const [advancedSettledOpen, setAdvancedSettledOpen] = useState(() =>
+    Boolean(editingEvent?.deadline),
+  );
+  const [allowMaybe, setAllowMaybe] = useState(() => seed?.allowMaybe ?? true);
+  const [deadlineDate, setDeadlineDate] = useState(() => initialDeadline.date);
+  const [deadlineTime, setDeadlineTime] = useState(() => initialDeadline.time);
   const [pickingDeadline, setPickingDeadline] = useState(false);
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
@@ -156,30 +182,36 @@ export function CreateEventView({
   const advancedSummary = useMemo(() => {
     const parts: string[] = [allowMaybe ? '△許可' : '△不可'];
     if (deadlineValue) parts.push(`締切 ${formatDeadlineShortJa(deadlineValue)}`);
-    if (passcode.trim()) parts.push('パスコード有');
+    if (!isEditMode && passcode.trim()) parts.push('パスコード有');
     return parts.join(' · ');
-  }, [allowMaybe, deadlineValue, passcode]);
+  }, [allowMaybe, deadlineValue, passcode, isEditMode]);
 
-  // Re-sync if a new copy template arrives while already on /new
+  // Re-sync if editingEvent or copy template changes
   useEffect(() => {
-    if (!initialTemplate) return;
-    setMonth(initialTemplate.defaultMonth);
-    setTitle(`${initialTemplate.title}（コピー）`);
-    setDescription(initialTemplate.description);
-    setGranularity(initialTemplate.granularity);
-    setCandidateMarks(marksFromDates(initialTemplate.candidateDates));
-    setStartMinute(initialTemplate.timeConfig.startMinute);
-    setEndMinute(initialTemplate.timeConfig.endMinute);
-    setStepMinutes(initialTemplate.timeConfig.stepMinutes);
+    const nextSeed = editingEvent ?? initialTemplate;
+    if (!nextSeed) return;
+    setMonth(nextSeed.defaultMonth);
+    setTitle(editingEvent ? editingEvent.title : `${nextSeed.title}（コピー）`);
+    setDescription(nextSeed.description);
+    setGranularity(nextSeed.granularity);
+    setCandidateMarks(marksFromDates(nextSeed.candidateDates));
+    setStartMinute(nextSeed.timeConfig.startMinute);
+    setEndMinute(nextSeed.timeConfig.endMinute);
+    setStepMinutes(nextSeed.timeConfig.stepMinutes);
     setPeriods(
-      initialTemplate.timeConfig.periods.length
-        ? initialTemplate.timeConfig.periods.map((p) => ({ ...p }))
+      nextSeed.timeConfig.periods.length
+        ? nextSeed.timeConfig.periods.map((p) => ({ ...p }))
         : DEFAULT_PERIODS.map((p) => ({ ...p })),
     );
-    setAllowMaybe(initialTemplate.allowMaybe);
+    setAllowMaybe(nextSeed.allowMaybe);
+    if (editingEvent) {
+      const dl = splitDeadline(editingEvent.deadline);
+      setDeadlineDate(dl.date);
+      setDeadlineTime(dl.time);
+    }
     setLeftTab('dates');
     setPreviewMarks({});
-  }, [initialTemplate]);
+  }, [editingEvent, initialTemplate]);
 
   const selectedDates = useMemo(
     () => Object.keys(candidateMarks).sort(),
@@ -292,22 +324,45 @@ export function CreateEventView({
     }
     setSubmitting(true);
     try {
-      const { event, creatorToken } = await createEventApi({
-        title: title.trim(),
-        description: description.trim(),
-        granularity,
-        timeConfig,
-        candidateDates: selectedDates,
-        defaultMonth: selectedDates[0]?.slice(0, 7) ?? month,
-        allowMaybe,
-        deadline: deadlineValue || null,
-        passcode: passcode.trim() || undefined,
-      });
-      onClearTemplate?.();
-      onToast('アンケートを作成しました');
-      onCreated(event, creatorToken);
+      if (editingEvent) {
+        const result = await updateEventApi(editingEvent.id, {
+          title: title.trim(),
+          description: description.trim(),
+          granularity: granularityLocked ? undefined : granularity,
+          timeConfig,
+          candidateDates: selectedDates,
+          defaultMonth: selectedDates[0]?.slice(0, 7) ?? month,
+          allowMaybe,
+          deadline: deadlineValue || null,
+          passcode: passcode.trim() || undefined,
+          creatorToken,
+        });
+        onToast('アンケート内容を更新しました（回答は保持されています）');
+        onUpdated?.(result.event);
+      } else {
+        const { event, creatorToken: newToken } = await createEventApi({
+          title: title.trim(),
+          description: description.trim(),
+          granularity,
+          timeConfig,
+          candidateDates: selectedDates,
+          defaultMonth: selectedDates[0]?.slice(0, 7) ?? month,
+          allowMaybe,
+          deadline: deadlineValue || null,
+          passcode: passcode.trim() || undefined,
+        });
+        onClearTemplate?.();
+        onToast('アンケートを作成しました');
+        onCreated?.(event, newToken);
+      }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '作成に失敗しました');
+      onToast(
+        err instanceof Error
+          ? err.message
+          : editingEvent
+            ? '更新に失敗しました'
+            : '作成に失敗しました',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -425,7 +480,7 @@ export function CreateEventView({
                     key={iso}
                     type="button"
                     onClick={() => removeCandidateDate(iso)}
-                    className="focus-ring inline-flex items-center gap-1 rounded-full bg-[#ebedea] px-2.5 py-1 text-[12px] text-[#17161b] tabular-nums transition-colors hover:bg-[#e1e4df]"
+                    className="focus-ring inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#ebedea] px-2.5 py-1 text-[12px] text-[#17161b] tabular-nums transition-colors hover:bg-[#e1e4df]"
                   >
                     <span>{formatDateShortJa(iso)}</span>
                     <X className="h-3 w-3 text-[#8a8d87]" strokeWidth={1.75} />
@@ -436,16 +491,25 @@ export function CreateEventView({
           </div>
         </section>
 
-        {/* Right: Apple-inspired Poll Creation Studio Form */}
+        {/* Right: Apple-inspired Poll Creation / Edit Studio Form */}
         <aside className="w-full shrink-0 lg:w-[376px] lg:pt-0.5">
           <div className="border-b border-[var(--hairline)] pb-4">
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#17161b]">
-              新しい日程調整を作る
+              {isEditMode ? '日程調整を編集' : '新しい日程調整を作る'}
             </h1>
             <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#5e605c]">
-              なぞって選ぶ、登録不要の日程調整。日単位でも時間帯・時間刻みでもすぐ発行できます。
+              {isEditMode
+                ? 'タイトル・メモ・候補日・時間枠・締切日時をあとから変更できます。'
+                : 'なぞって選ぶ、登録不要の日程調整。日単位でも時間帯・時間刻みでもすぐ発行できます。'}
             </p>
-            {initialTemplate && (
+            {isEditMode && editingEvent && (
+              <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#ebedea] px-2.5 py-1 text-[11.5px] text-[#5e605c] tabular-nums">
+                <span>
+                  既存の回答（{editingEvent.responses.length}人分）はそのまま保持されます
+                </span>
+              </div>
+            )}
+            {!isEditMode && initialTemplate && (
               <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#ebedea] px-2.5 py-1 text-[11.5px] text-[#5e605c]">
                 <span>「{initialTemplate.title}」の設定をコピー中</span>
               </div>
@@ -474,19 +538,26 @@ export function CreateEventView({
 
             {/* Granularity mode selector — native @glass-hq/liquid-glass */}
             <div>
-              <div className="mb-1.5 text-[13px] font-medium text-[#17161b]">
-                回答の粒度
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[13px] font-medium text-[#17161b]">回答の粒度</span>
+                {granularityLocked && (
+                  <span className="text-[11px] text-[#8a8d87]">回答保護のため固定</span>
+                )}
               </div>
-              <GlassSegmented
-                aria-label="回答の粒度"
-                value={granularity}
-                onValueChange={(v) => handleGranularityChange(v as ScheduleGranularity)}
-                className="w-full"
-              >
-                <GlassSegmentedItem value="date">日単位</GlassSegmentedItem>
-                <GlassSegmentedItem value="period">時間帯</GlassSegmentedItem>
-                <GlassSegmentedItem value="time">時間刻み</GlassSegmentedItem>
-              </GlassSegmented>
+              <div className={granularityLocked ? 'pointer-events-none opacity-55' : ''}>
+                <GlassSegmented
+                  aria-label="回答の粒度"
+                  value={granularity}
+                  onValueChange={(v) => {
+                    if (!granularityLocked) handleGranularityChange(v as ScheduleGranularity);
+                  }}
+                  className="w-full"
+                >
+                  <GlassSegmentedItem value="date">日単位</GlassSegmentedItem>
+                  <GlassSegmentedItem value="period">時間帯</GlassSegmentedItem>
+                  <GlassSegmentedItem value="time">時間刻み</GlassSegmentedItem>
+                </GlassSegmented>
+              </div>
             </div>
 
             {/* Time-slot settings: Apple Inset Grouped + OS-independent Liquid Glass Time Pickers */}
@@ -667,7 +738,7 @@ export function CreateEventView({
                 type="button"
                 onClick={() => setAdvancedOpen((v) => !v)}
                 aria-expanded={advancedOpen}
-                className={`focus-ring flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.018] ${
+                className={`focus-ring flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.018] ${
                   advancedOpen ? 'rounded-t-[20px]' : 'rounded-[20px]'
                 }`}
               >
@@ -854,65 +925,102 @@ export function CreateEventView({
                       </div>
                     </div>
 
-                    {/* Row 3: Inline Apple Passcode Row */}
-                    <div
-                      className={`px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                        advancedOpen
-                          ? 'translate-y-0 opacity-100 delay-[100ms]'
-                          : '-translate-y-1.5 opacity-0 delay-0'
-                      }`}
-                    >
-                      <label htmlFor="new-passcode" className="block">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[13.5px] font-medium text-[#17161b]">
-                            幹事パスコード
-                          </span>
-                          <span className="text-[11.5px] font-normal text-[#8a8d87]">
-                            任意
-                          </span>
+                    {/* Row 3: Inline Apple Passcode Row (creation only; edit prompts below only if needed) */}
+                    {!isEditMode && (
+                      <div
+                        className={`px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          advancedOpen
+                            ? 'translate-y-0 opacity-100 delay-[100ms]'
+                            : '-translate-y-1.5 opacity-0 delay-0'
+                        }`}
+                      >
+                        <label htmlFor="new-passcode" className="block">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[13.5px] font-medium text-[#17161b]">
+                              幹事パスコード
+                            </span>
+                            <span className="text-[11.5px] font-normal text-[#8a8d87]">
+                              任意
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                            締切や日程決定・編集を幹事だけに制限
+                          </div>
+                        </label>
+                        <div className="mt-2.5 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2 transition-all focus-within:bg-[#fefffd] focus-within:shadow-[0_0_0_2px_rgba(23,22,27,0.12),inset_0_0_0_1px_rgba(23,22,27,0.22)]">
+                          <Lock
+                            className="h-3.5 w-3.5 shrink-0 text-[#8a8d87]"
+                            strokeWidth={1.75}
+                          />
+                          <input
+                            id="new-passcode"
+                            type={showPasscode ? 'text' : 'password'}
+                            maxLength={32}
+                            value={passcode}
+                            onChange={(e) => setPasscode(e.target.value)}
+                            placeholder="未設定なら誰でも決定・締切可能"
+                            className="min-w-0 flex-1 bg-transparent text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
+                          />
+                          {passcode.length > 0 && (
+                            <button
+                              type="button"
+                              aria-label={
+                                showPasscode ? 'パスコードを隠す' : 'パスコードを表示'
+                              }
+                              onClick={() => setShowPasscode((v) => !v)}
+                              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-black/[0.06] hover:text-[#17161b]"
+                            >
+                              {showPasscode ? (
+                                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              )}
+                            </button>
+                          )}
                         </div>
-                        <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
-                          締切や日程決定を幹事だけに制限
-                        </div>
-                      </label>
-                      <div className="mt-2.5 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2 transition-all focus-within:bg-[#fefffd] focus-within:shadow-[0_0_0_2px_rgba(23,22,27,0.12),inset_0_0_0_1px_rgba(23,22,27,0.22)]">
-                        <Lock
-                          className="h-3.5 w-3.5 shrink-0 text-[#8a8d87]"
-                          strokeWidth={1.75}
-                        />
-                        <input
-                          id="new-passcode"
-                          type={showPasscode ? 'text' : 'password'}
-                          maxLength={32}
-                          value={passcode}
-                          onChange={(e) => setPasscode(e.target.value)}
-                          placeholder="未設定なら誰でも決定・締切可能"
-                          className="min-w-0 flex-1 bg-transparent text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
-                        />
-                        {passcode.length > 0 && (
-                          <button
-                            type="button"
-                            aria-label={
-                              showPasscode ? 'パスコードを隠す' : 'パスコードを表示'
-                            }
-                            onClick={() => setShowPasscode((v) => !v)}
-                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-black/[0.06] hover:text-[#17161b]"
-                          >
-                            {showPasscode ? (
-                              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            ) : (
-                              <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            )}
-                          </button>
-                        )}
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="pt-1">
+            {isEditMode && editingEvent?.hasPasscode && !creatorToken && (
+              <div className="apple-group-card px-4 py-3">
+                <label htmlFor="edit-passcode" className="block">
+                  <div className="text-[13px] font-medium text-[#17161b]">
+                    幹事パスコード（確認）
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                    設定を保存するには作成時のパスコードが必要です
+                  </div>
+                </label>
+                <div className="mt-2 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2 focus-within:bg-[#fefffd] focus-within:shadow-[0_0_0_2px_rgba(23,22,27,0.12),inset_0_0_0_1px_rgba(23,22,27,0.22)]">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-[#8a8d87]" strokeWidth={1.75} />
+                  <input
+                    id="edit-passcode"
+                    type={showPasscode ? 'text' : 'password'}
+                    maxLength={32}
+                    value={passcode}
+                    onChange={(e) => setPasscode(e.target.value)}
+                    placeholder="パスコードを入力"
+                    className="min-w-0 flex-1 bg-transparent text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 pt-1">
+              {isEditMode && onCancelEdit && (
+                <GlassButton
+                  type="button"
+                  style={{ '--lg-button-height': '42px' } as React.CSSProperties}
+                  onClick={onCancelEdit}
+                  className="shrink-0 text-[13.5px] font-medium"
+                >
+                  キャンセル
+                </GlassButton>
+              )}
               <GlassButton
                 type="submit"
                 tint="#17161b"
@@ -928,16 +1036,22 @@ export function CreateEventView({
                   !title.trim() ||
                   (granularity !== 'date' && selectedDates.length === 0)
                 }
-                className="text-[14px] font-medium"
+                className="flex-1 text-[14px] font-medium"
               >
-                {submitting ? '作成中...' : 'アンケートを作成する'}
+                {submitting
+                  ? isEditMode
+                    ? '保存中...'
+                    : '作成中...'
+                  : isEditMode
+                    ? '変更を保存する'
+                    : 'アンケートを作成する'}
               </GlassButton>
-              {granularity !== 'date' && selectedDates.length === 0 && (
-                <p className="mt-1.5 text-center text-[12px] text-[#8a8d87]">
-                  左のカレンダーで候補日を1日以上選んでください
-                </p>
-              )}
             </div>
+            {granularity !== 'date' && selectedDates.length === 0 && (
+              <p className="mt-1.5 text-center text-[12px] text-[#8a8d87]">
+                左のカレンダーで候補日を1日以上選んでください
+              </p>
+            )}
           </form>
         </aside>
       </div>

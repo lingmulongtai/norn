@@ -350,10 +350,16 @@ export async function updateEvent(
   input: {
     title?: string;
     description?: string;
+    granularity?: ScheduleGranularity;
+    timeConfig?: Partial<TimeConfig>;
+    candidateDates?: string[];
+    defaultMonth?: string;
+    allowMaybe?: boolean;
     deadline?: string | null;
     closed?: boolean;
     decidedSlot?: string | null;
     passcode?: string;
+    creatorToken?: string;
   },
 ): Promise<{ event: PollEvent } | { error: string; status: number }> {
   const store = await readStore();
@@ -361,7 +367,15 @@ export async function updateEvent(
   if (!ev) return { error: 'イベントが見つかりません', status: 404 };
 
   if (ev.passcodeHash) {
-    if (!input.passcode || hashPasscode(input.passcode) !== ev.passcodeHash) {
+    const tokenOk = Boolean(
+      ev.creatorTokenHash &&
+        input.creatorToken &&
+        hashCreatorToken(input.creatorToken) === ev.creatorTokenHash,
+    );
+    const passcodeOk = Boolean(
+      input.passcode && hashPasscode(input.passcode) === ev.passcodeHash,
+    );
+    if (!tokenOk && !passcodeOk) {
       return { error: 'パスコードが一致しません', status: 403 };
     }
   }
@@ -371,6 +385,62 @@ export async function updateEvent(
   }
   if (typeof input.description === 'string') {
     ev.description = input.description.trim().slice(0, 400);
+  }
+  // Only allow changing granularity when there are no responses yet, preserving existing answers
+  if (
+    ev.responses.length === 0 &&
+    (input.granularity === 'date' ||
+      input.granularity === 'period' ||
+      input.granularity === 'time')
+  ) {
+    ev.granularity = input.granularity;
+  }
+  if (input.timeConfig && typeof input.timeConfig === 'object') {
+    const stepRaw = input.timeConfig.stepMinutes;
+    const stepMinutes: 30 | 60 | 120 =
+      stepRaw === 30 || stepRaw === 60 || stepRaw === 120
+        ? stepRaw
+        : ev.timeConfig.stepMinutes;
+    const startMinute =
+      input.timeConfig.startMinute !== undefined
+        ? Math.max(0, Math.min(22 * 60, Number(input.timeConfig.startMinute)))
+        : ev.timeConfig.startMinute;
+    const endMinute =
+      input.timeConfig.endMinute !== undefined
+        ? Math.max(
+            startMinute + stepMinutes,
+            Math.min(24 * 60, Number(input.timeConfig.endMinute)),
+          )
+        : Math.max(startMinute + stepMinutes, ev.timeConfig.endMinute);
+    const periods =
+      Array.isArray(input.timeConfig.periods) && input.timeConfig.periods.length > 0
+        ? input.timeConfig.periods
+            .slice(0, 8)
+            .map((p, idx) => ({
+              id:
+                String(p.id || `p${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '') ||
+                `p${idx + 1}`,
+              label: String(p.label || `枠${idx + 1}`).trim().slice(0, 20),
+              start: p.start && /^\d{2}:\d{2}$/.test(p.start) ? p.start : undefined,
+              end: p.end && /^\d{2}:\d{2}$/.test(p.end) ? p.end : undefined,
+            }))
+        : ev.timeConfig.periods;
+    ev.timeConfig = { startMinute, endMinute, stepMinutes, periods };
+  }
+  if (Array.isArray(input.candidateDates)) {
+    const sortedDates = Array.from(
+      new Set(input.candidateDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))),
+    ).sort();
+    ev.candidateDates = sortedDates;
+    if (sortedDates.length > 0 && (!input.defaultMonth || !/^\d{4}-\d{2}$/.test(input.defaultMonth))) {
+      ev.defaultMonth = sortedDates[0].slice(0, 7);
+    }
+  }
+  if (typeof input.defaultMonth === 'string' && /^\d{4}-\d{2}$/.test(input.defaultMonth)) {
+    ev.defaultMonth = input.defaultMonth;
+  }
+  if (typeof input.allowMaybe === 'boolean') {
+    ev.allowMaybe = input.allowMaybe;
   }
   if (input.deadline !== undefined) {
     ev.deadline =

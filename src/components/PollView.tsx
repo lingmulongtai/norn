@@ -13,6 +13,7 @@ import {
   Lock,
   Pencil,
   RotateCcw,
+  SlidersHorizontal,
   Trash2,
   Unlock,
   UserPlus,
@@ -44,6 +45,7 @@ import type { ExternalCalendarEvent } from '../lib/icsParser';
 import {
   clearSavedIdentity,
   getSavedIdentity,
+  getTrackedEvent,
   setSavedIdentity,
 } from '../lib/localHistory';
 import type { Availability, CandidateBlock, PollEvent, PollResponse } from '../types';
@@ -57,6 +59,7 @@ interface PollViewProps {
   justCreated?: boolean;
   onDismissCreated?: () => void;
   onViewModeChange: (next: 'answer' | 'results') => void;
+  onEditEvent: () => void;
   onEventUpdated: (ev: PollEvent) => void;
   onCopyUrl: (kind: 'answer' | 'results') => void;
   onToast: (message: string) => void;
@@ -90,6 +93,7 @@ export function PollView({
   justCreated = false,
   onDismissCreated,
   onViewModeChange,
+  onEditEvent,
   onEventUpdated,
   onCopyUrl,
   onToast,
@@ -407,12 +411,14 @@ export function PollView({
     action: { type: 'decide'; slotKey: string } | { type: 'toggleClose' },
     passcode?: string,
   ) => {
+    const creatorToken = getTrackedEvent(event.id)?.creatorToken;
     try {
       if (action.type === 'decide') {
         const nextDecided = event.decidedSlot === action.slotKey ? null : action.slotKey;
         const result = await updateEventApi(event.id, {
           decidedSlot: nextDecided,
           passcode,
+          creatorToken,
         });
         onEventUpdated(result.event);
         onToast(
@@ -424,6 +430,7 @@ export function PollView({
         const result = await updateEventApi(event.id, {
           closed: !event.closed,
           passcode,
+          creatorToken,
         });
         onEventUpdated(result.event);
         onToast(result.event.closed ? '回答を締め切りました' : '回答を再開しました');
@@ -438,7 +445,8 @@ export function PollView({
   const triggerOrganizerAction = (
     action: { type: 'decide'; slotKey: string } | { type: 'toggleClose' },
   ) => {
-    if (event.hasPasscode) {
+    const creatorToken = getTrackedEvent(event.id)?.creatorToken;
+    if (event.hasPasscode && !creatorToken) {
       setPendingAction(action);
       return;
     }
@@ -716,28 +724,40 @@ export function PollView({
         <aside className="w-full shrink-0 lg:w-[356px] lg:pt-1">
           {/* Event meta header */}
           <div className="border-b border-[var(--hairline)] pb-5">
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start justify-between gap-2.5">
               <h1 className="text-[20px] leading-snug font-semibold tracking-[-0.02em] text-[#17161b]">
                 {event.title}
               </h1>
-              <GlassButton
-                type="button"
-                onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
-                title={closed ? '回答を再開する' : '回答を締め切る'}
-                className="shrink-0 text-[12px] font-medium"
-              >
-                {closed ? (
-                  <>
-                    <Lock className="h-3 w-3" strokeWidth={1.75} />
-                    <span>締切済</span>
-                  </>
-                ) : (
-                  <>
-                    <Unlock className="h-3 w-3" strokeWidth={1.75} />
-                    <span>受付中</span>
-                  </>
-                )}
-              </GlassButton>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <GlassButton
+                  type="button"
+                  onClick={onEditEvent}
+                  aria-label="アンケート内容を編集"
+                  title="アンケート内容を編集"
+                  className="text-[12px] font-medium"
+                >
+                  <SlidersHorizontal className="h-3 w-3" strokeWidth={1.75} />
+                  <span>編集</span>
+                </GlassButton>
+                <GlassButton
+                  type="button"
+                  onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
+                  title={closed ? '回答を再開する' : '回答を締め切る'}
+                  className="text-[12px] font-medium"
+                >
+                  {closed ? (
+                    <>
+                      <Lock className="h-3 w-3" strokeWidth={1.75} />
+                      <span>締切済</span>
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="h-3 w-3" strokeWidth={1.75} />
+                      <span>受付中</span>
+                    </>
+                  )}
+                </GlassButton>
+              </div>
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[#8a8d87] tabular-nums">

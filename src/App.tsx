@@ -13,6 +13,7 @@ import { PollView } from './components/PollView';
 import { TopBar } from './components/TopBar';
 import { deleteEventApi, fetchEvent, fetchEventsByIds } from './lib/api';
 import {
+  getTrackedEvent,
   getVisibleTrackedEvents,
   hideTrackedEvent,
   pruneMissingTrackedEvents,
@@ -25,6 +26,7 @@ import type { PollEvent } from './types';
 type RouteState =
   | { kind: 'home' }
   | { kind: 'new' }
+  | { kind: 'edit'; id: string }
   | { kind: 'poll'; id: string; view: 'answer' | 'results'; created?: boolean };
 
 function parseLocation(): RouteState {
@@ -34,6 +36,10 @@ function parseLocation(): RouteState {
 
   if (path === '/new' || path === '/new/') {
     return { kind: 'new' };
+  }
+  const editMatch = path.match(/^\/e\/([a-zA-Z0-9_-]+)\/edit\/?$/);
+  if (editMatch) {
+    return { kind: 'edit', id: editMatch[1] };
   }
   const match = path.match(/^\/e\/([a-zA-Z0-9_-]+)/);
   if (match) {
@@ -69,6 +75,8 @@ export function App() {
     let url = '/';
     if (next.kind === 'new') {
       url = '/new';
+    } else if (next.kind === 'edit') {
+      url = `/e/${next.id}/edit`;
     } else if (next.kind === 'poll') {
       const qs = new URLSearchParams();
       if (next.view === 'results') qs.set('view', 'results');
@@ -161,10 +169,14 @@ export function App() {
           // Record this invited/visited event in this browser's private My Events list
           trackVisitedEvent(ev.id);
           setCurrentEvent(ev);
-          document.title =
-            route.view === 'results'
-              ? `${ev.title}（結果） — norn 日程調整`
-              : `${ev.title} — norn 日程調整`;
+          if (route.kind === 'edit') {
+            document.title = `${ev.title}（編集） — norn 日程調整`;
+          } else {
+            document.title =
+              route.view === 'results'
+                ? `${ev.title}（結果） — norn 日程調整`
+                : `${ev.title} — norn 日程調整`;
+          }
           void refreshMyEvents();
         }
       } catch (err) {
@@ -182,7 +194,11 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [route.kind, route.kind === 'poll' ? route.id : '', refreshMyEvents]);
+  }, [
+    route.kind,
+    route.kind === 'poll' || route.kind === 'edit' ? route.id : '',
+    refreshMyEvents,
+  ]);
 
   useEffect(() => {
     if (route.kind === 'poll' && currentEvent) {
@@ -259,7 +275,9 @@ export function App() {
 
         <TopBar
           route={route.kind}
-          currentEventId={route.kind === 'poll' ? route.id : undefined}
+          currentEventId={
+            route.kind === 'poll' || route.kind === 'edit' ? route.id : undefined
+          }
           items={myItems}
           onGoHome={() => {
             setCopyTemplate(null);
@@ -269,6 +287,11 @@ export function App() {
             setCopyTemplate(null);
             navigate({ kind: 'new' });
           }}
+          onBackToPoll={
+            route.kind === 'edit'
+              ? () => navigate({ kind: 'poll', id: route.id, view: 'answer' })
+              : undefined
+          }
           onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
           onCopyUrl={(kind) => void handleCopyUrl(kind)}
           copiedKind={copiedKind}
@@ -284,6 +307,7 @@ export function App() {
                 navigate({ kind: 'new' });
               }}
               onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
+              onEditEvent={(id) => navigate({ kind: 'edit', id })}
               onCopyTemplate={(id) => void handleCopyTemplate(id)}
               onHideEvent={handleHideEvent}
               onDeleteEvent={handleDeleteEvent}
@@ -318,6 +342,20 @@ export function App() {
                 新しく日程調整を作る
               </GlassButton>
             </div>
+          ) : route.kind === 'edit' ? (
+            <CreateEventView
+              editingEvent={currentEvent}
+              creatorToken={getTrackedEvent(currentEvent.id)?.creatorToken}
+              onUpdated={(updated) => {
+                setCurrentEvent(updated);
+                void refreshMyEvents();
+                navigate({ kind: 'poll', id: updated.id, view: 'answer' });
+              }}
+              onCancelEdit={() =>
+                navigate({ kind: 'poll', id: currentEvent.id, view: 'answer' })
+              }
+              onToast={showToast}
+            />
           ) : (
             <PollView
               event={currentEvent}
@@ -329,6 +367,7 @@ export function App() {
               onViewModeChange={(nextView) =>
                 navigate({ kind: 'poll', id: route.id, view: nextView }, true)
               }
+              onEditEvent={() => navigate({ kind: 'edit', id: route.id })}
               onEventUpdated={(updated) => {
                 setCurrentEvent(updated);
                 void refreshMyEvents();

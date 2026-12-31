@@ -1,5 +1,14 @@
 import { GlassButton } from '@glass-hq/liquid-glass/react';
-import { Check, Copy, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import { useState } from 'react';
 import { formatDateShortJa } from '../lib/dates';
 import { getSavedIdentity, type TrackedRole } from '../lib/localHistory';
@@ -17,6 +26,7 @@ interface MyEventsViewProps {
   loading: boolean;
   onCreateNew: () => void;
   onSelectEvent: (id: string, view?: 'answer' | 'results') => void;
+  onEditEvent: (id: string) => void;
   onCopyTemplate: (id: string) => void;
   onHideEvent: (id: string) => void;
   onDeleteEvent: (id: string, creatorToken?: string) => Promise<void>;
@@ -52,6 +62,7 @@ export function MyEventsView({
   loading,
   onCreateNew,
   onSelectEvent,
+  onEditEvent,
   onCopyTemplate,
   onHideEvent,
   onDeleteEvent,
@@ -161,7 +172,7 @@ export function MyEventsView({
                   <button
                     type="button"
                     onClick={() => onSelectEvent(summary.id, 'answer')}
-                    className="focus-ring text-left text-[17px] font-semibold tracking-[-0.02em] text-[#17161b] hover:underline"
+                    className="focus-ring cursor-pointer text-left text-[17px] font-semibold tracking-[-0.02em] text-[#17161b] hover:underline"
                   >
                     {summary.title}
                   </button>
@@ -234,6 +245,17 @@ export function MyEventsView({
                       <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>{mine ? '回答を編集' : '回答する'}</span>
                     </GlassButton>
+
+                    {role === 'creator' && (
+                      <GlassButton
+                        type="button"
+                        onClick={() => onEditEvent(summary.id)}
+                        className="text-[12.5px] font-medium"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        <span>内容を編集</span>
+                      </GlassButton>
+                    )}
 
                     <GlassButton
                       type="button"

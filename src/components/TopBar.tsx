@@ -24,11 +24,12 @@ import type { MyEventItem } from './MyEventsView';
 import { NornMark } from './NornMark';
 
 interface TopBarProps {
-  route: 'home' | 'new' | 'poll';
+  route: 'home' | 'new' | 'poll' | 'edit';
   currentEventId?: string;
   items: MyEventItem[];
   onGoHome: () => void;
   onCreateNew: () => void;
+  onBackToPoll?: () => void;
   onSelectEvent: (id: string, view?: 'answer' | 'results') => void;
   onCopyUrl: (kind: 'answer' | 'results') => void;
   copiedKind: 'answer' | 'results' | null;
@@ -46,6 +47,7 @@ export function TopBar({
   items,
   onGoHome,
   onCreateNew,
+  onBackToPoll,
   onSelectEvent,
   onCopyUrl,
   copiedKind,
@@ -53,12 +55,16 @@ export function TopBar({
   return (
     <header className="sticky top-0 z-40 w-full bg-gradient-to-b from-[#f9fbf8]/92 via-[#f9fbf8]/72 to-transparent">
       <div className="mx-auto flex w-full max-w-[1060px] items-center justify-between gap-2 px-4 pt-4 pb-4 sm:gap-4 sm:px-8 sm:pt-5 sm:pb-5">
-        {/* Left: Unboxed, bold norn brand title & subtitle */}
-        <button
-          type="button"
-          onClick={onGoHome}
+        {/* Left: Unboxed, bold norn brand title & subtitle (pointer-cursor link to Home) */}
+        <a
+          href="/"
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onGoHome();
+          }}
           aria-label="norn — スケジューリング・日程調整アプリ マイイベントへ"
-          className="focus-ring group flex min-w-0 items-center gap-2.5 rounded-xl text-left transition-opacity hover:opacity-80 sm:gap-3.5"
+          className="focus-ring group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl text-left no-underline transition-opacity hover:opacity-75 sm:gap-3.5"
         >
           <NornMark
             className={
@@ -85,7 +91,7 @@ export function TopBar({
               <span className="hidden sm:inline"> · by lingmulongtai</span>
             </span>
           </span>
-        </button>
+        </a>
 
         {/* Right: Route-aware native Liquid Glass controls */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -93,6 +99,13 @@ export function TopBar({
             <GlassButton onClick={onGoHome}>
               <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.9} />
               <span className="text-[13px] font-medium">マイイベント</span>
+            </GlassButton>
+          )}
+
+          {route === 'edit' && onBackToPoll && (
+            <GlassButton onClick={onBackToPoll}>
+              <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.9} />
+              <span className="text-[13px] font-medium">イベントへ戻る</span>
             </GlassButton>
           )}
 

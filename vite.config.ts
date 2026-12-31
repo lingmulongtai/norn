@@ -112,9 +112,24 @@ function localApiPlugin(): Plugin {
 
         if (eventMatch && method === 'PATCH') {
           const body = await readJsonBody(req);
+          const headerToken =
+            typeof req.headers['x-creator-token'] === 'string'
+              ? req.headers['x-creator-token']
+              : undefined;
           const result = await updateEvent(eventMatch[1], {
             title: typeof body.title === 'string' ? body.title : undefined,
             description: typeof body.description === 'string' ? body.description : undefined,
+            granularity: body.granularity as ScheduleGranularity | undefined,
+            timeConfig:
+              body.timeConfig && typeof body.timeConfig === 'object'
+                ? (body.timeConfig as Partial<TimeConfig>)
+                : undefined,
+            candidateDates: Array.isArray(body.candidateDates)
+              ? body.candidateDates.map(String)
+              : undefined,
+            defaultMonth:
+              typeof body.defaultMonth === 'string' ? body.defaultMonth : undefined,
+            allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : undefined,
             deadline:
               body.deadline === null || typeof body.deadline === 'string'
                 ? body.deadline
@@ -125,6 +140,8 @@ function localApiPlugin(): Plugin {
                 ? body.decidedSlot
                 : undefined,
             passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
+            creatorToken:
+              typeof body.creatorToken === 'string' ? body.creatorToken : headerToken,
           });
           if ('error' in result) {
             sendJson(res, result.status, { error: result.error });

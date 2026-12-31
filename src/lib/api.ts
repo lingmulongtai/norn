@@ -100,14 +100,21 @@ export async function updateEventApi(
   payload: {
     title?: string;
     description?: string;
+    granularity?: ScheduleGranularity;
+    timeConfig?: TimeConfig;
+    candidateDates?: string[];
+    defaultMonth?: string;
+    allowMaybe?: boolean;
     deadline?: string | null;
     closed?: boolean;
     decidedSlot?: string | null;
     passcode?: string;
+    creatorToken?: string;
   },
 ): Promise<{ event: PollEvent }> {
   return requestJson<{ event: PollEvent }>(`/api/events/${encodeURIComponent(eventId)}`, {
     method: 'PATCH',
+    headers: payload.creatorToken ? { 'X-Creator-Token': payload.creatorToken } : undefined,
     body: JSON.stringify(payload),
   });
 }

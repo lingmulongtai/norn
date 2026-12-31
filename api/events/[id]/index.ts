@@ -1,4 +1,5 @@
 import { deleteEvent, getEvent, updateEvent } from '../../../server/store.js';
+import type { ScheduleGranularity, TimeConfig } from '../../../src/types.js';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -33,9 +34,20 @@ export async function PATCH(request: Request): Promise<Response> {
     const id = getId(request);
     if (!id) return json({ error: 'Invalid event id' }, 400);
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const creatorTokenHeader = request.headers.get('x-creator-token') ?? undefined;
     const result = await updateEvent(id, {
       title: typeof body.title === 'string' ? body.title : undefined,
       description: typeof body.description === 'string' ? body.description : undefined,
+      granularity: body.granularity as ScheduleGranularity | undefined,
+      timeConfig:
+        body.timeConfig && typeof body.timeConfig === 'object'
+          ? (body.timeConfig as Partial<TimeConfig>)
+          : undefined,
+      candidateDates: Array.isArray(body.candidateDates)
+        ? body.candidateDates.map(String)
+        : undefined,
+      defaultMonth: typeof body.defaultMonth === 'string' ? body.defaultMonth : undefined,
+      allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : undefined,
       deadline:
         body.deadline === null || typeof body.deadline === 'string' ? body.deadline : undefined,
       closed: typeof body.closed === 'boolean' ? body.closed : undefined,
@@ -44,6 +56,8 @@ export async function PATCH(request: Request): Promise<Response> {
           ? body.decidedSlot
           : undefined,
       passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
+      creatorToken:
+        typeof body.creatorToken === 'string' ? body.creatorToken : creatorTokenHeader,
     });
     if ('error' in result) return json({ error: result.error }, result.status);
     return json(result, 200);
