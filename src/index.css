@@ -1,0 +1,151 @@
+@import "tailwindcss";
+
+:root {
+  --paper-bg: #f9fbf8;
+  --bezel-bg: #ebedea;
+  --card-bg: #fefffd;
+  --ink: #17161b;
+  --ink-secondary: #5e605c;
+  --ink-muted: #8a8d87;
+  --ink-faint: #c6c8c4;
+  --hover-liquid: #efeef1;
+  --maybe-liquid: #d8dcd5;
+  --hairline: rgba(23, 22, 27, 0.08);
+  --hairline-strong: rgba(23, 22, 27, 0.14);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--paper-bg);
+    color: var(--ink);
+    font-family: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  ::selection {
+    background-color: var(--ink);
+    color: var(--card-bg);
+  }
+
+  /* Quiet custom scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(23, 22, 27, 0.18) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(23, 22, 27, 0.16);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(23, 22, 27, 0.3);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.bezel-frame {
+  background-color: var(--bezel-bg);
+  padding: 8px;
+  border-radius: 30px;
+}
+
+.bezel-card {
+  background-color: var(--card-bg);
+  border-radius: 22px;
+}
+
+/* iOS 26 / macOS Liquid Glass Sliding Segmented Control */
+.liquid-glass-track {
+  background: linear-gradient(
+    180deg,
+    rgba(227, 230, 224, 0.92) 0%,
+    rgba(236, 238, 234, 0.86) 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(23, 22, 27, 0.08),
+    inset 0 0 0 1px rgba(23, 22, 27, 0.045),
+    0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.liquid-glass-thumb {
+  --lg-lift: 0;
+  /* Translucent refractive glass surface: crystal-white settled, clearer magnifying lens while sliding */
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, calc(0.95 - var(--lg-lift) * 0.24)) 0%,
+    rgba(252, 253, 251, calc(0.84 - var(--lg-lift) * 0.36)) 52%,
+    rgba(255, 255, 255, calc(0.92 - var(--lg-lift) * 0.16)) 100%
+  );
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  box-shadow:
+    /* Specular glass top-rim highlight */
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    /* Refractive inner bottom edge */
+    inset 0 -1px 1px rgba(23, 22, 27, calc(0.05 + var(--lg-lift) * 0.03)),
+    /* Glass outer hairline rim */
+    0 0 0 0.5px rgba(255, 255, 255, 0.75),
+    /* Floating optical elevation shadow */
+    0 calc(2px + var(--lg-lift) * 4px) calc(7px + var(--lg-lift) * 11px)
+      rgba(23, 22, 27, calc(0.09 + var(--lg-lift) * 0.07)),
+    0 1px 2px rgba(23, 22, 27, 0.05);
+  transition: box-shadow 140ms ease;
+}
+
+.liquid-glass-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 1px 6px auto 6px;
+  height: 44%;
+  border-radius: 9999px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  pointer-events: none;
+}
+
+/* Focus ring matching the obsidian-on-paper palette */
+.focus-ring:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+@keyframes gentle-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-gentle-in {
+  animation: gentle-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-gentle-in {
+    animation: none;
+  }
+}
