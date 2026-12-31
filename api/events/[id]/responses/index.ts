@@ -1,5 +1,5 @@
-import { upsertResponse } from '../../../../server/store';
-import type { Availability } from '../../../../src/types';
+import { upsertResponse } from '../../../../server/store.js';
+import type { Availability } from '../../../../src/types.js';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {

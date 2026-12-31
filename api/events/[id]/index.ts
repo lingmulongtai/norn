@@ -1,4 +1,4 @@
-import { deleteEvent, getEvent, updateEvent } from '../../../server/store';
+import { deleteEvent, getEvent, updateEvent } from '../../../server/store.js';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {

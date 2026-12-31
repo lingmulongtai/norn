@@ -11,7 +11,7 @@ import {
   type PollSummary,
   type ScheduleGranularity,
   type TimeConfig,
-} from '../src/types';
+} from '../src/types.js';
 
 interface StoredPollEvent extends Omit<PollEvent, 'hasPasscode'> {
   passcodeHash: string | null;
