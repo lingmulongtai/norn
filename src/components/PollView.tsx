@@ -885,7 +885,7 @@ export function PollView({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="表示名を入力"
-                    className="focus-ring w-full rounded-xl border border-[var(--hairline-strong)] bg-[#fefffd] px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87] transition-colors disabled:opacity-50"
+                    className="apple-input w-full px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87] disabled:opacity-50"
                   />
                 </div>
 
@@ -905,7 +905,7 @@ export function PollView({
                     value={comment}
                     onChange={(e) => setComment(e.target.value)}
                     placeholder="例：遅れて合流可、機材あり"
-                    className="focus-ring w-full rounded-xl border border-[var(--hairline-strong)] bg-[#fefffd] px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87] transition-colors disabled:opacity-50"
+                    className="apple-input w-full px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87] disabled:opacity-50"
                   />
                 </div>
 

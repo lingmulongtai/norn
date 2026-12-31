@@ -227,7 +227,7 @@ export function CalendarImportPanel({
                     value={icalUrl}
                     onChange={(e) => setIcalUrl(e.target.value)}
                     placeholder="https://calendar.google.com/.../basic.ics"
-                    className="focus-ring min-w-0 flex-1 rounded-xl border border-[var(--hairline-strong)] bg-[#f9fbf8] px-3 py-2 text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87]"
+                    className="apple-input min-w-0 flex-1 px-3 py-2 text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87]"
                   />
                   <GlassButton
                     type="submit"

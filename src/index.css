@@ -85,18 +85,41 @@
   aspect-ratio: 1;
 }
 
-/* Official Liquid Glass size tokens for the prominent brand capsule */
-.brand-glass-pill {
-  --lg-button-padding: 13px;
-  gap: 7px;
+/* Apple-inspired soft tactile input & inset-grouped form surfaces */
+.apple-input {
+  background-color: #fefffd;
+  border: 1px solid rgba(23, 22, 27, 0.09);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(23, 22, 27, 0.025);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
-@media (min-width: 640px) {
-  .brand-glass-pill {
-    --lg-button-height: 46px;
-    --lg-button-padding: 18px;
-    gap: 9px;
-  }
+.apple-input:hover {
+  border-color: rgba(23, 22, 27, 0.16);
+}
+
+.apple-input:focus {
+  outline: none;
+  border-color: rgba(23, 22, 27, 0.34);
+  box-shadow: 0 0 0 3px rgba(23, 22, 27, 0.08);
+}
+
+.apple-group-card {
+  background-color: #fefffd;
+  border: 1px solid rgba(23, 22, 27, 0.07);
+  border-radius: 20px;
+  box-shadow: 0 1px 3px rgba(23, 22, 27, 0.03);
+}
+
+/* Pre-first-frame fallback until @glass-hq/liquid-glass glassDrawn() resolves */
+:root:not([data-lg-ready="1"]) [data-lg-button][style*="254, 255, 253"],
+:root:not([data-lg-ready="1"]) [data-lg-button][style*="#fefffd"] {
+  background-color: #17161b;
+}
+
+:root:not([data-lg-ready="1"]) [data-lg-button]:not([style*="254, 255, 253"]):not([style*="#fefffd"]) {
+  background-color: rgba(254, 255, 253, 0.82);
+  box-shadow: 0 1px 3px rgba(23, 22, 27, 0.08), inset 0 0 0 1px rgba(23, 22, 27, 0.06);
 }
 
 @keyframes gentle-in {
