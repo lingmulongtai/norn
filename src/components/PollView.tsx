@@ -29,6 +29,7 @@ import {
 } from '../lib/dates';
 import {
   buildBusyMap,
+  buildMergedBusyLayout,
   computeAutoFillFreeMarks,
   formatExternalEventTime,
 } from '../lib/calendarSync';
@@ -175,6 +176,11 @@ export function PollView({
         extraMonth: month,
       }),
     [event, importedEvents, bufferMinutes, treatAllDayAsBusy, month],
+  );
+
+  const mergedBusyLayout = useMemo(
+    () => buildMergedBusyLayout(event, importedEvents, busyMap, treatAllDayAsBusy),
+    [event, importedEvents, busyMap, treatAllDayAsBusy],
   );
 
   const hoveredBusyEvents = hoveredBusyKey ? busyMap.get(hoveredBusyKey) ?? null : null;
@@ -647,6 +653,9 @@ export function PollView({
               onHoverSlot={setHoveredSlotKey}
               decidedSlotKeys={decidedSlotKeys}
               busyMap={busyMap}
+              busyBlocks={mergedBusyLayout.blocks}
+              bufferCells={mergedBusyLayout.bufferCells}
+              bufferMinutes={bufferMinutes}
               onHoverBusy={setHoveredBusyKey}
               readOnly={closed}
             />

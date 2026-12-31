@@ -5,6 +5,7 @@ import {
   parseIsoDate,
   WEEKDAYS_JA,
 } from '../lib/dates';
+import type { BufferOnlyCell, MergedBusyBlock } from '../lib/calendarSync';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
 import type { Availability, SlotAggregate, TimeConfig } from '../types';
 import type { HeatmapFilter } from './LiquidCalendar';
@@ -36,6 +37,11 @@ interface LiquidTimeGridProps {
   decidedSlotKeys?: Set<string> | null;
   /** Personal busy calendar events per slotKey (answer mode only, never shared) */
   busyMap?: Map<string, ExternalCalendarEvent[]>;
+  /** Unified vertical blocks for readable event titles */
+  busyBlocks?: MergedBusyBlock[];
+  /** Cells blocked only by travel buffer */
+  bufferCells?: BufferOnlyCell[];
+  bufferMinutes?: number;
   onHoverBusy?: (slotKey: string | null) => void;
   readOnly?: boolean;
 }
@@ -71,6 +77,9 @@ export function LiquidTimeGrid({
   onHoverSlot,
   decidedSlotKeys,
   busyMap,
+  busyBlocks,
+  bufferCells,
+  bufferMinutes = 0,
   onHoverBusy,
   readOnly = false,
 }: LiquidTimeGridProps) {
@@ -508,36 +517,86 @@ export function LiquidTimeGrid({
                   ))}
                 </div>
 
-                {/* Personal Busy Calendar Backdrop Layer (rendered quietly underneath liquid ink) */}
-                {mode === 'answer' && busyMap && busyMap.size > 0 && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 grid"
-                    style={{
-                      gridTemplateColumns: `repeat(${cols}, minmax(${minColPx}px, 1fr))`,
-                      gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
-                    }}
-                  >
-                    {flatSlots.map((slot) => {
-                      const busyEvents = busyMap.get(slot.key);
-                      if (!busyEvents) return <div key={`b-${slot.key}`} />;
-                      return (
-                        <div key={`b-${slot.key}`} className="p-[2px]">
-                          <div className="h-full w-full rounded-[9px] bg-[#f4ebe7]" />
+                {/* Personal Busy Calendar Unified Event Blocks (rendered cleanly underneath liquid ink) */}
+                {mode === 'answer' &&
+                  ((busyBlocks && busyBlocks.length > 0) ||
+                    (bufferCells && bufferCells.length > 0)) && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-[1] grid"
+                      style={{
+                        gridTemplateColumns: `repeat(${cols}, minmax(${minColPx}px, 1fr))`,
+                        gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {bufferCells?.map((bc) => (
+                        <div
+                          key={`buf-${bc.key}`}
+                          style={{
+                            gridColumn: `${bc.colIdx + 1} / span 1`,
+                            gridRow: `${bc.rowIdx + 1} / span 1`,
+                          }}
+                          className="p-[2px]"
+                        >
+                          <div className="flex h-full w-full items-center justify-center rounded-[9px] bg-[#f4ebe7]/50">
+                            {bufferMinutes > 0 && (
+                              <span className="text-[9.5px] font-normal text-[#b17e6b] tabular-nums">
+                                ±{bufferMinutes}分
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                      ))}
 
-                <LiquidMetaballCanvas
-                  rows={rows}
-                  cols={cols}
-                  targets={liquidTargets}
-                  hoveredIndex={hoveredIndex}
-                  pointerNorm={pointerNorm}
-                  snapKey={`${granularity}:${cols}:${candidateDates[0] ?? ''}`}
-                />
+                      {busyBlocks?.map((blk) => {
+                        const span = blk.endRow - blk.startRow + 1;
+                        return (
+                          <div
+                            key={blk.id}
+                            style={{
+                              gridColumn: `${blk.colIdx + 1} / span 1`,
+                              gridRow: `${blk.startRow + 1} / ${blk.endRow + 2}`,
+                            }}
+                            className="p-[2.5px]"
+                          >
+                            <div className="flex h-full w-full flex-col justify-start overflow-hidden rounded-[11px] bg-[#f4ebe7] px-2 py-1.5 ring-1 ring-inset ring-[#b85d3b]/15">
+                              <div className="flex items-start gap-1">
+                                <span className="mt-[4px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
+                                <span
+                                  className={`text-[10.5px] leading-[1.3] font-medium break-words text-[#853f25] ${
+                                    span === 1
+                                      ? 'line-clamp-1'
+                                      : span === 2
+                                        ? 'line-clamp-2'
+                                        : 'line-clamp-4'
+                                  }`}
+                                >
+                                  {blk.title}
+                                  {blk.extraCount > 0 ? ` +${blk.extraCount}` : ''}
+                                </span>
+                              </div>
+                              {span >= 2 && (
+                                <span className="mt-0.5 pl-2.5 text-[9.5px] leading-tight text-[#a86a52] tabular-nums">
+                                  {blk.timeText}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                <div className="pointer-events-none absolute inset-0 z-[2]">
+                  <LiquidMetaballCanvas
+                    rows={rows}
+                    cols={cols}
+                    targets={liquidTargets}
+                    hoveredIndex={hoveredIndex}
+                    pointerNorm={pointerNorm}
+                    snapKey={`${granularity}:${cols}:${candidateDates[0] ?? ''}`}
+                  />
+                </div>
 
                 {flatSlots.map((slot, idx) => {
                   const isDark = darkTextFlags[idx];
@@ -618,7 +677,7 @@ export function LiquidTimeGrid({
                         />
                       )}
 
-                      {label ? (
+                      {label && (
                         <span
                           className={`text-[11px] leading-none font-medium tabular-nums transition-colors duration-150 ${
                             isDark ? 'text-[#fefffd]/90' : 'text-[#444642]'
@@ -626,12 +685,7 @@ export function LiquidTimeGrid({
                         >
                           {label}
                         </span>
-                      ) : busyEvents && !isSelected ? (
-                        <span className="flex max-w-full items-center gap-1 truncate text-[10px] font-medium text-[#9b4d31]">
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
-                          <span className="truncate">{busyEvents[0].title}</span>
-                        </span>
-                      ) : null}
+                      )}
                     </button>
                   );
                 })}

@@ -415,3 +415,122 @@ export function formatExternalEventTime(ev: ExternalCalendarEvent): string {
     e.getHours() * 60 + e.getMinutes(),
   )}`;
 }
+
+export interface MergedBusyBlock {
+  id: string;
+  colIdx: number;
+  startRow: number;
+  endRow: number; // inclusive
+  title: string;
+  timeText: string;
+  allDay: boolean;
+  extraCount: number;
+}
+
+export interface BufferOnlyCell {
+  key: string;
+  colIdx: number;
+  rowIdx: number;
+}
+
+/**
+ * Group busy calendar events into clean, continuous vertical blocks per date column
+ * (matching Google/Apple Calendar block layout), separating core event spans from
+ * buffer-only extension cells.
+ */
+export function buildMergedBusyLayout(
+  event: PollEvent,
+  externalEvents: ExternalCalendarEvent[],
+  busyMap: Map<string, ExternalCalendarEvent[]>,
+  treatAllDayAsBusy: boolean,
+): { blocks: MergedBusyBlock[]; bufferCells: BufferOnlyCell[] } {
+  if (event.granularity === 'date' || externalEvents.length === 0) {
+    return { blocks: [], bufferCells: [] };
+  }
+
+  const dates = event.candidateDates;
+  const rows = buildTimeRows(event.granularity, event.timeConfig);
+  const blocks: MergedBusyBlock[] = [];
+  const coveredCells = new Set<string>();
+
+  for (let colIdx = 0; colIdx < dates.length; colIdx++) {
+    const date = dates[colIdx];
+    const rowBounds = rows.map((tr) => {
+      const key = makeSlotKey(event.granularity, date, tr.id);
+      return { key, bounds: getSlotTimeBounds(event, key) };
+    });
+
+    // Collect core (non-buffer) row spans per external event in this column
+    const rawSpans: {
+      ev: ExternalCalendarEvent;
+      startRow: number;
+      endRow: number;
+    }[] = [];
+
+    for (const ev of externalEvents) {
+      if (ev.allDay && !treatAllDayAsBusy) continue;
+      let startRow = -1;
+      let endRow = -1;
+      for (let r = 0; r < rowBounds.length; r++) {
+        const b = rowBounds[r].bounds;
+        if (!b) continue;
+        if (ev.startMs < b.endMs && ev.endMs > b.startMs) {
+          if (startRow === -1) startRow = r;
+          endRow = r;
+        }
+      }
+      if (startRow !== -1) {
+        rawSpans.push({ ev, startRow, endRow });
+      }
+    }
+
+    // Sort by startRow, then longer span first; merge overlapping spans cleanly
+    rawSpans.sort((a, b) =>
+      a.startRow !== b.startRow
+        ? a.startRow - b.startRow
+        : b.endRow - b.startRow - (a.endRow - a.startRow),
+    );
+
+    const colBlocks: MergedBusyBlock[] = [];
+    for (const span of rawSpans) {
+      const prev = colBlocks[colBlocks.length - 1];
+      if (prev && span.startRow <= prev.endRow) {
+        // Overlapping core event in the same column: extend & note extra count
+        prev.endRow = Math.max(prev.endRow, span.endRow);
+        prev.extraCount += 1;
+      } else {
+        colBlocks.push({
+          id: `${date}:${span.ev.id}:${span.startRow}`,
+          colIdx,
+          startRow: span.startRow,
+          endRow: span.endRow,
+          title: span.ev.title,
+          timeText: formatExternalEventTime(span.ev),
+          allDay: span.ev.allDay,
+          extraCount: 0,
+        });
+      }
+    }
+
+    for (const blk of colBlocks) {
+      blocks.push(blk);
+      for (let r = blk.startRow; r <= blk.endRow; r++) {
+        coveredCells.add(`${colIdx}:${r}`);
+      }
+    }
+  }
+
+  // Remaining cells present in busyMap are blocked strictly by travel buffer
+  const bufferCells: BufferOnlyCell[] = [];
+  for (let colIdx = 0; colIdx < dates.length; colIdx++) {
+    const date = dates[colIdx];
+    for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+      const key = makeSlotKey(event.granularity, date, rows[rowIdx].id);
+      if (busyMap.has(key) && !coveredCells.has(`${colIdx}:${rowIdx}`)) {
+        bufferCells.push({ key, colIdx, rowIdx });
+      }
+    }
+  }
+
+  return { blocks, bufferCells };
+}
