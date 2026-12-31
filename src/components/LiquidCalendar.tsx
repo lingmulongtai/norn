@@ -1,0 +1,519 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  buildMonthGrid,
+  formatMonthHeading,
+  WEEKDAYS_JA,
+  type CalendarCell,
+} from '../lib/dates';
+import type { ExternalCalendarEvent } from '../lib/icsParser';
+import type { Availability, SlotAggregate } from '../types';
+import {
+  LiquidMetaballCanvas,
+  type CellLiquidTarget,
+} from './LiquidMetaballCanvas';
+
+export type CalendarMode = 'answer' | 'heatmap' | 'create';
+export type HeatmapFilter = 'all' | 'majority' | 'best';
+
+interface LiquidCalendarProps {
+  mode: CalendarMode;
+  month: string;
+  onMonthChange: (nextYm: string) => void;
+  allowedDates?: Set<string> | null;
+  marks: Record<string, Availability>;
+  brush?: Availability;
+  allowMaybe?: boolean;
+  onChangeMarks?: (next: Record<string, Availability>) => void;
+  statusText: string;
+  actionLabel?: string;
+  actionDisabled?: boolean;
+  onAction?: () => void;
+  aggregates?: Map<string, SlotAggregate>;
+  totalRespondents?: number;
+  heatmapFilter?: HeatmapFilter;
+  focusedRespondentMarks?: Record<string, Availability> | null;
+  inspectedSlot?: string | null;
+  onInspectSlot?: (key: string | null) => void;
+  onHoverSlot?: (key: string | null) => void;
+  decidedSlot?: string | null;
+  busyMap?: Map<string, ExternalCalendarEvent[]>;
+  onHoverBusy?: (iso: string | null) => void;
+  readOnly?: boolean;
+}
+
+export function LiquidCalendar({
+  mode,
+  month,
+  onMonthChange,
+  allowedDates,
+  marks,
+  brush = 'ok',
+  allowMaybe = true,
+  onChangeMarks,
+  statusText,
+  actionLabel,
+  actionDisabled = false,
+  onAction,
+  aggregates,
+  totalRespondents = 0,
+  heatmapFilter = 'all',
+  focusedRespondentMarks,
+  inspectedSlot,
+  onInspectSlot,
+  onHoverSlot,
+  decidedSlot,
+  busyMap,
+  onHoverBusy,
+  readOnly = false,
+}: LiquidCalendarProps) {
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [pointerNorm, setPointerNorm] = useState({ x: 0.5, y: 0.5, active: false });
+
+  const dragRef = useRef<{
+    active: boolean;
+    paintValue: Availability | null;
+    visited: Set<string>;
+    workingMarks: Record<string, Availability>;
+  }>({
+    active: false,
+    paintValue: 'ok',
+    visited: new Set(),
+    workingMarks: {},
+  });
+
+  const { cells, rows } = useMemo(() => buildMonthGrid(month), [month]);
+
+  const isSelectable = useCallback(
+    (cell: CalendarCell): boolean => {
+      if (readOnly && mode === 'answer') return false;
+      if (!cell.inCurrentMonth) return false;
+      if (allowedDates && allowedDates.size > 0 && mode !== 'create') {
+        return allowedDates.has(cell.iso);
+      }
+      return true;
+    },
+    [allowedDates, mode, readOnly],
+  );
+
+  const maxOkCount = useMemo(() => {
+    if (!aggregates) return 0;
+    let best = 0;
+    for (const d of aggregates.values()) {
+      if (d.okCount > best) best = d.okCount;
+    }
+    return best;
+  }, [aggregates]);
+
+  const maxTotalCount = useMemo(() => {
+    if (!aggregates) return 0;
+    let best = 0;
+    for (const d of aggregates.values()) {
+      if (d.totalAvailable > best) best = d.totalAvailable;
+    }
+    return best;
+  }, [aggregates]);
+
+  const { liquidTargets, darkTextFlags, cellMeta } = useMemo(() => {
+    const targets: CellLiquidTarget[] = [];
+    const darkFlags: boolean[] = [];
+    const meta: { subLabel: string | null }[] = [];
+
+    const useSingleMarks =
+      mode === 'answer' || mode === 'create' || Boolean(focusedRespondentMarks);
+    const activeMarks = focusedRespondentMarks ?? marks;
+
+    for (const cell of cells) {
+      if (useSingleMarks) {
+        const val = cell.inCurrentMonth ? activeMarks[cell.iso] : undefined;
+        const isOk = val === 'ok';
+        const isMaybe = val === 'maybe';
+        targets.push({ l0: 0, l1: isMaybe ? 1 : 0, l2: 0, l3: isOk ? 1 : 0 });
+        darkFlags.push(isOk);
+        meta.push({ subLabel: isMaybe ? '△' : null });
+      } else {
+        const agg = cell.inCurrentMonth ? aggregates?.get(cell.iso) : undefined;
+        if (!agg || agg.totalAvailable === 0 || totalRespondents === 0) {
+          targets.push({ l0: 0, l1: 0, l2: 0, l3: 0 });
+          darkFlags.push(false);
+          meta.push({ subLabel: null });
+          continue;
+        }
+
+        const isBest =
+          maxOkCount > 0
+            ? agg.okCount === maxOkCount && agg.okCount > 0
+            : agg.totalAvailable === maxTotalCount && maxTotalCount > 0;
+        const isMajority = agg.totalAvailable >= Math.ceil(totalRespondents / 2);
+
+        let visible = true;
+        if (heatmapFilter === 'best') visible = isBest;
+        else if (heatmapFilter === 'majority') visible = isMajority;
+
+        if (!visible) {
+          targets.push({ l0: 0, l1: 0, l2: 0, l3: 0 });
+          darkFlags.push(false);
+          meta.push({ subLabel: null });
+          continue;
+        }
+
+        let tier = 1;
+        if (
+          heatmapFilter === 'best' ||
+          (isBest && agg.okCount >= Math.max(2, totalRespondents - 1)) ||
+          agg.ratio >= 0.72 ||
+          isBest
+        ) {
+          tier = 4;
+        } else if (agg.ratio >= 0.5) {
+          tier = 3;
+        } else if (agg.ratio >= 0.25) {
+          tier = 2;
+        } else {
+          tier = 1;
+        }
+
+        targets.push({
+          l0: tier >= 1 ? 1 : 0,
+          l1: tier >= 2 ? 1 : 0,
+          l2: tier >= 3 ? 1 : 0,
+          l3: tier >= 4 ? 1 : 0,
+        });
+        darkFlags.push(tier >= 3);
+        const sub = agg.maybeCount > 0 ? `${agg.okCount}+${agg.maybeCount}` : `${agg.okCount}`;
+        meta.push({ subLabel: sub });
+      }
+    }
+
+    return { liquidTargets: targets, darkTextFlags: darkFlags, cellMeta: meta };
+  }, [
+    cells,
+    mode,
+    marks,
+    focusedRespondentMarks,
+    aggregates,
+    totalRespondents,
+    heatmapFilter,
+    maxOkCount,
+    maxTotalCount,
+  ]);
+
+  const applyPaintToCell = useCallback(
+    (cell: CalendarCell) => {
+      if (!onChangeMarks || !isSelectable(cell)) return;
+      const d = dragRef.current;
+      if (d.visited.has(cell.iso)) return;
+      d.visited.add(cell.iso);
+
+      const next = { ...d.workingMarks };
+      if (d.paintValue === null) delete next[cell.iso];
+      else next[cell.iso] = d.paintValue;
+      d.workingMarks = next;
+      onChangeMarks(next);
+    },
+    [isSelectable, onChangeMarks],
+  );
+
+  const updatePointerPos = useCallback((clientX: number, clientY: number, active: boolean) => {
+    const el = gridRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    setPointerNorm({ x: nx, y: ny, active });
+  }, []);
+
+  const handleCellPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    cell: CalendarCell,
+    idx: number,
+  ) => {
+    if (e.button !== 0 && e.button !== 2) return;
+    if (mode === 'heatmap') {
+      if (cell.inCurrentMonth && onInspectSlot) {
+        onInspectSlot(inspectedSlot === cell.iso ? null : cell.iso);
+      }
+      return;
+    }
+
+    if (!isSelectable(cell) || !onChangeMarks) return;
+    e.preventDefault();
+
+    const effectiveBrush: Availability =
+      mode === 'create'
+        ? 'ok'
+        : allowMaybe && (e.shiftKey || e.button === 2)
+          ? 'maybe'
+          : allowMaybe
+            ? brush
+            : 'ok';
+
+    const current = marks[cell.iso];
+    const paintValue: Availability | null =
+      current === effectiveBrush ? null : effectiveBrush;
+
+    const next = { ...marks };
+    if (paintValue === null) delete next[cell.iso];
+    else next[cell.iso] = paintValue;
+
+    dragRef.current = {
+      active: true,
+      paintValue,
+      visited: new Set([cell.iso]),
+      workingMarks: next,
+    };
+
+    setHoveredIndex(idx);
+    updatePointerPos(e.clientX, e.clientY, true);
+    onChangeMarks(next);
+
+    const onWinPointerUp = () => {
+      dragRef.current.active = false;
+      window.removeEventListener('pointerup', onWinPointerUp);
+      window.removeEventListener('pointercancel', onWinPointerUp);
+    };
+    window.addEventListener('pointerup', onWinPointerUp);
+    window.addEventListener('pointercancel', onWinPointerUp);
+  };
+
+  const handleGridPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    updatePointerPos(e.clientX, e.clientY, true);
+
+    const el = gridRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    const relY = e.clientY - rect.top;
+    if (relX < 0 || relY < 0 || relX >= rect.width || relY >= rect.height) return;
+
+    const col = Math.min(6, Math.max(0, Math.floor((relX / rect.width) * 7)));
+    const row = Math.min(rows - 1, Math.max(0, Math.floor((relY / rect.height) * rows)));
+    const idx = row * 7 + col;
+    const cell = cells[idx];
+    if (!cell) return;
+
+    if (cell.inCurrentMonth && (mode === 'heatmap' || isSelectable(cell))) {
+      setHoveredIndex(idx);
+      if (mode === 'heatmap' && onHoverSlot) onHoverSlot(cell.iso);
+      if (mode === 'answer' && onHoverBusy) {
+        onHoverBusy(busyMap?.has(cell.iso) ? cell.iso : null);
+      }
+    } else {
+      setHoveredIndex(null);
+      if (mode === 'heatmap' && onHoverSlot) onHoverSlot(null);
+      if (mode === 'answer' && onHoverBusy) onHoverBusy(null);
+    }
+
+    if (dragRef.current.active && (mode === 'answer' || mode === 'create')) {
+      applyPaintToCell(cell);
+    }
+  };
+
+  const handleGridPointerLeave = () => {
+    setHoveredIndex(null);
+    setPointerNorm((p) => ({ ...p, active: false }));
+    if (mode === 'heatmap' && onHoverSlot) onHoverSlot(null);
+    if (mode === 'answer' && onHoverBusy) onHoverBusy(null);
+  };
+
+  const handleMonthStep = (delta: number) => {
+    const [y, m] = month.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    onMonthChange(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  };
+
+  return (
+    <div className="bezel-frame select-none">
+      <div className="bezel-card px-4 pt-4 pb-5 sm:px-7 sm:pt-6 sm:pb-7">
+        <div className="mb-4 flex items-center justify-between gap-2 sm:mb-5 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-1">
+            <h2 className="whitespace-nowrap text-[17px] font-semibold tracking-[-0.025em] text-[#17161b] tabular-nums sm:text-[22px]">
+              {formatMonthHeading(month)}
+            </h2>
+            <div className="ml-0.5 flex shrink-0 items-center gap-0.5 sm:ml-1">
+              <button
+                type="button"
+                aria-label="前の月"
+                onClick={() => handleMonthStep(-1)}
+                className="focus-ring flex h-6 w-6 items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-[#efeef1] hover:text-[#17161b] sm:h-7 sm:w-7"
+              >
+                <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                aria-label="次の月"
+                onClick={() => handleMonthStep(1)}
+                className="focus-ring flex h-6 w-6 items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-[#efeef1] hover:text-[#17161b] sm:h-7 sm:w-7"
+              >
+                <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <span className="whitespace-nowrap text-[12px] font-normal text-[#5e605c] tabular-nums sm:text-[14px]">
+              {statusText}
+            </span>
+            {actionLabel && onAction && (
+              <button
+                type="button"
+                disabled={actionDisabled}
+                onClick={onAction}
+                className="focus-ring whitespace-nowrap rounded-full bg-[#ebedea] px-3 py-1 text-[12px] font-medium text-[#17161b] transition-[background-color,transform,opacity] duration-150 hover:bg-[#e1e4df] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:px-4.5 sm:py-1.5 sm:text-[14px]"
+              >
+                {actionLabel}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mb-1.5 grid grid-cols-7">
+          {WEEKDAYS_JA.map((day) => (
+            <div
+              key={day}
+              className="py-1.5 text-center text-[12px] font-medium text-[#757873] sm:text-[13px]"
+            >
+              {day}
+            </div>
+          ))}
+        </div>
+
+        <div
+          ref={gridRef}
+          role="grid"
+          aria-label={formatMonthHeading(month)}
+          onPointerMove={handleGridPointerMove}
+          onPointerLeave={handleGridPointerLeave}
+          onContextMenu={(e) => {
+            if (mode === 'answer') e.preventDefault();
+          }}
+          className="relative grid grid-cols-7 touch-none"
+        >
+          <LiquidMetaballCanvas
+            rows={rows}
+            cols={7}
+            targets={liquidTargets}
+            hoveredIndex={hoveredIndex}
+            pointerNorm={pointerNorm}
+            snapKey={month}
+          />
+
+          {cells.map((cell, idx) => {
+            const selectable = isSelectable(cell);
+            const isDark = darkTextFlags[idx];
+            const info = cellMeta[idx];
+            const isInspected = mode === 'heatmap' && inspectedSlot === cell.iso;
+            const isDecided = decidedSlot === cell.iso;
+            const isRestrictedOut =
+              cell.inCurrentMonth &&
+              mode === 'answer' &&
+              allowedDates &&
+              allowedDates.size > 0 &&
+              !allowedDates.has(cell.iso);
+
+            let textClass = 'text-[#17161b]';
+            if (!cell.inCurrentMonth || isRestrictedOut) {
+              textClass = 'text-[#c6c8c4]';
+            } else if (isDark) {
+              textClass = 'text-[#fefffd]';
+            }
+
+            const isCandidateHint =
+              mode === 'answer' &&
+              cell.inCurrentMonth &&
+              allowedDates &&
+              allowedDates.size > 0 &&
+              allowedDates.size < 28 &&
+              allowedDates.has(cell.iso) &&
+              !marks[cell.iso];
+
+            const busyEvents =
+              mode === 'answer' && cell.inCurrentMonth ? busyMap?.get(cell.iso) : undefined;
+
+            return (
+              <button
+                key={cell.iso}
+                type="button"
+                role="gridcell"
+                aria-label={`${cell.month}月${cell.day}日`}
+                aria-pressed={mode !== 'heatmap' ? Boolean(marks[cell.iso]) : isInspected}
+                disabled={!cell.inCurrentMonth || (mode !== 'heatmap' && !selectable)}
+                onPointerDown={(e) => handleCellPointerDown(e, cell, idx)}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && mode !== 'heatmap') {
+                    e.preventDefault();
+                    if (!selectable || !onChangeMarks) return;
+                    const effectiveBrush: Availability =
+                      mode === 'create' ? 'ok' : allowMaybe ? brush : 'ok';
+                    const next = { ...marks };
+                    if (next[cell.iso] === effectiveBrush) delete next[cell.iso];
+                    else next[cell.iso] = effectiveBrush;
+                    onChangeMarks(next);
+                  }
+                }}
+                className={`focus-ring relative z-10 flex aspect-[1.26/1] w-full flex-col items-center justify-center rounded-2xl transition-colors duration-150 ${
+                  !cell.inCurrentMonth || (mode !== 'heatmap' && !selectable)
+                    ? 'cursor-default'
+                    : 'cursor-pointer'
+                }`}
+              >
+                {isInspected && (
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-[5px] rounded-[15px] ring-[1.5px] ring-inset ${
+                      isDark ? 'ring-[#fefffd]/65' : 'ring-[#17161b]/30'
+                    }`}
+                  />
+                )}
+
+                {isDecided && (
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full ${
+                      isDark ? 'bg-[#fefffd]' : 'bg-[#17161b]'
+                    }`}
+                  />
+                )}
+
+                <span
+                  className={`text-[15px] leading-none font-normal tabular-nums transition-colors duration-150 sm:text-[17px] ${textClass}`}
+                >
+                  {cell.day}
+                </span>
+
+                {info.subLabel && (
+                  <span
+                    className={`mt-0.5 text-[10px] leading-none font-medium tabular-nums transition-colors duration-150 ${
+                      isDark ? 'text-[#fefffd]/75' : 'text-[#484a46]'
+                    }`}
+                  >
+                    {info.subLabel}
+                  </span>
+                )}
+
+                {!info.subLabel && busyEvents && (
+                  <span
+                    aria-hidden="true"
+                    title={busyEvents.map((ev) => ev.title).join(' / ')}
+                    className={`mt-1 h-1.5 w-1.5 rounded-full ${
+                      isDark ? 'bg-[#f2b8a2]' : 'bg-[#b85d3b]'
+                    }`}
+                  />
+                )}
+
+                {!info.subLabel && !busyEvents && isCandidateHint && (
+                  <span
+                    aria-hidden="true"
+                    className="mt-1 h-1 w-1 rounded-full bg-[#17161b]/25"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
