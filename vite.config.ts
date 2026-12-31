@@ -200,6 +200,15 @@ function localApiPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), localApiPlugin()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'liquid-glass': ['@glass-hq/liquid-glass', '@glass-hq/liquid-glass/react'],
+        },
+      },
+    },
+  },
   server: {
     watch: {
       ignored: ['**/data/**'],

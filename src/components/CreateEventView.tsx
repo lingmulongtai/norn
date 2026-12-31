@@ -1,3 +1,10 @@
+import {
+  GlassButton,
+  GlassGroup,
+  GlassSegmented,
+  GlassSegmentedItem,
+  GlassSwitch,
+} from '@glass-hq/liquid-glass/react';
 import { ChevronDown, Eye, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { createEventApi } from '../lib/api';
@@ -20,7 +27,6 @@ import {
   type TimeConfig,
 } from '../types';
 import { LiquidCalendar } from './LiquidCalendar';
-import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 
 interface CreateEventViewProps {
@@ -173,35 +179,35 @@ export function CreateEventView({
                 候補日をなぞって選択（未選択なら全日自由）
               </span>
             ) : (
-              <LiquidSegmentedControl<'dates' | 'preview'>
-                ariaLabel="作成ステップ"
-                size="sm"
+              <GlassSegmented
+                glass
+                kind="tabs"
+                aria-label="作成ステップ"
                 value={leftTab}
-                onChange={setLeftTab}
-                options={[
-                  { value: 'dates', label: '1. 候補日を選ぶ' },
-                  { value: 'preview', label: '2. 時間枠プレビュー' },
-                ]}
-              />
+                onValueChange={(v) => setLeftTab(v as 'dates' | 'preview')}
+              >
+                <GlassSegmentedItem value="dates">1. 候補日を選ぶ</GlassSegmentedItem>
+                <GlassSegmentedItem value="preview">2. 時間枠プレビュー</GlassSegmentedItem>
+              </GlassSegmented>
             )}
 
             {leftTab === 'dates' && (
-              <div className="inline-flex items-center gap-1.5">
-                <button
+              <GlassGroup spacing={6} className="inline-flex items-center gap-2">
+                <GlassButton
                   type="button"
                   onClick={() => applyPreset(getMonthWeekends(month))}
-                  className="focus-ring rounded-full bg-[#ebedea] px-3 py-1 text-[12px] font-medium text-[#17161b] transition-colors hover:bg-[#e1e4df]"
+                  className="text-[12px] font-medium"
                 >
                   この月の土日
-                </button>
-                <button
+                </GlassButton>
+                <GlassButton
                   type="button"
                   onClick={() => applyPreset(getMonthDates(month))}
-                  className="focus-ring rounded-full bg-[#ebedea] px-3 py-1 text-[12px] font-medium text-[#17161b] transition-colors hover:bg-[#e1e4df]"
+                  className="text-[12px] font-medium"
                 >
                   この月すべて
-                </button>
-              </div>
+                </GlassButton>
+              </GlassGroup>
             )}
           </div>
 
@@ -304,22 +310,21 @@ export function CreateEventView({
               />
             </div>
 
-            {/* Granularity mode selector — Liquid Glass sliding control */}
+            {/* Granularity mode selector — authentic @glass-hq/liquid-glass */}
             <div>
               <div className="mb-1.5 text-[13px] font-medium text-[#17161b]">
                 回答の粒度
               </div>
-              <LiquidSegmentedControl<ScheduleGranularity>
-                ariaLabel="回答の粒度"
-                fullWidth
+              <GlassSegmented
+                aria-label="回答の粒度"
                 value={granularity}
-                onChange={handleGranularityChange}
-                options={[
-                  { value: 'date', label: '日単位' },
-                  { value: 'period', label: '時間帯' },
-                  { value: 'time', label: '時間刻み' },
-                ]}
-              />
+                onValueChange={(v) => handleGranularityChange(v as ScheduleGranularity)}
+                className="w-full"
+              >
+                <GlassSegmentedItem value="date">日単位</GlassSegmentedItem>
+                <GlassSegmentedItem value="period">時間帯</GlassSegmentedItem>
+                <GlassSegmentedItem value="time">時間刻み</GlassSegmentedItem>
+              </GlassSegmented>
             </div>
 
             {/* Time-slot settings when 'time' */}
@@ -378,22 +383,16 @@ export function CreateEventView({
                   <div className="mb-1.5 text-[12px] font-medium text-[#5e605c]">
                     時間の刻み
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {([30, 60, 120] as const).map((step) => (
-                      <button
-                        key={step}
-                        type="button"
-                        onClick={() => setStepMinutes(step)}
-                        className={`focus-ring rounded-xl py-1.5 text-[12.5px] font-medium tabular-nums transition-colors ${
-                          stepMinutes === step
-                            ? 'bg-[#17161b] text-[#fefffd]'
-                            : 'bg-[#ebedea] text-[#17161b] hover:bg-[#e1e4df]'
-                        }`}
-                      >
-                        {step === 30 ? '30分' : step === 60 ? '1時間' : '2時間'}
-                      </button>
-                    ))}
-                  </div>
+                  <GlassSegmented
+                    aria-label="時間の刻み"
+                    value={String(stepMinutes)}
+                    onValueChange={(v) => setStepMinutes(Number(v) as 30 | 60 | 120)}
+                    className="w-full"
+                  >
+                    <GlassSegmentedItem value="30">30分</GlassSegmentedItem>
+                    <GlassSegmentedItem value="60">1時間</GlassSegmentedItem>
+                    <GlassSegmentedItem value="120">2時間</GlassSegmentedItem>
+                  </GlassSegmented>
                 </div>
               </div>
             )}
@@ -514,17 +513,16 @@ export function CreateEventView({
 
               {advancedOpen && (
                 <div className="mt-3 space-y-3.5">
-                  <label className="flex cursor-pointer items-center justify-between gap-3">
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-[13px] text-[#17161b]">
                       「△ 調整可」の回答を許可する
                     </span>
-                    <input
-                      type="checkbox"
+                    <GlassSwitch
                       checked={allowMaybe}
-                      onChange={(e) => setAllowMaybe(e.target.checked)}
-                      className="h-4 w-4 accent-[#17161b]"
+                      onCheckedChange={setAllowMaybe}
+                      aria-label="調整可の回答を許可する"
                     />
-                  </label>
+                  </div>
 
                   <div>
                     <label
@@ -564,17 +562,25 @@ export function CreateEventView({
             </div>
 
             <div className="pt-1">
-              <button
+              <GlassButton
                 type="submit"
+                tint="#17161b"
+                style={
+                  {
+                    color: '#fefffd',
+                    width: '100%',
+                    '--lg-button-height': '40px',
+                  } as React.CSSProperties
+                }
                 disabled={
                   submitting ||
                   !title.trim() ||
                   (granularity !== 'date' && selectedDates.length === 0)
                 }
-                className="focus-ring w-full rounded-full bg-[#17161b] px-5 py-2.5 text-[14px] font-medium text-[#fefffd] transition-[background-color,transform,opacity] duration-150 hover:bg-[#2a2931] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-35"
+                className="text-[14px] font-medium"
               >
                 {submitting ? '作成中...' : 'アンケートを作成する'}
-              </button>
+              </GlassButton>
               {granularity !== 'date' && selectedDates.length === 0 && (
                 <p className="mt-1.5 text-center text-[12px] text-[#8a8d87]">
                   左のカレンダーで候補日を1日以上選んでください
@@ -641,22 +647,24 @@ export function CreateEventView({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
-                    <button
+                    <GlassButton
                       type="button"
                       onClick={() => onSelectEvent(ev.id, 'results')}
-                      className="focus-ring inline-flex items-center gap-1.5 rounded-full bg-[#ebedea] px-3.5 py-1.5 text-[12.5px] font-medium text-[#17161b] transition-colors hover:bg-[#e1e4df]"
+                      className="text-[12.5px] font-medium"
                     >
                       <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>結果を見る</span>
-                    </button>
-                    <button
+                    </GlassButton>
+                    <GlassButton
                       type="button"
+                      tint="#17161b"
+                      style={{ color: '#fefffd' }}
                       onClick={() => onSelectEvent(ev.id, 'answer')}
-                      className="focus-ring inline-flex items-center gap-1.5 rounded-full bg-[#17161b] px-3.5 py-1.5 text-[12.5px] font-medium text-[#fefffd] transition-colors hover:bg-[#2a2931]"
+                      className="text-[12.5px] font-medium"
                     >
                       <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>{mine ? '回答を編集' : '回答する'}</span>
-                    </button>
+                    </GlassButton>
                   </div>
                 </div>
               );

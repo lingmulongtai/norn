@@ -1,3 +1,4 @@
+import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   buildTimeRows,
@@ -409,19 +410,19 @@ export function LiquidTimeGrid({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
             <span className="whitespace-nowrap text-[12px] font-normal text-[#5e605c] tabular-nums sm:text-[14px]">
               {statusText}
             </span>
             {actionLabel && onAction && (
-              <button
+              <GlassButton
                 type="button"
                 disabled={actionDisabled}
                 onClick={onAction}
-                className="focus-ring whitespace-nowrap rounded-full bg-[#ebedea] px-3 py-1 text-[12px] font-medium text-[#17161b] transition-[background-color,transform,opacity] duration-150 hover:bg-[#e1e4df] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:px-4 sm:py-1.5 sm:text-[13.5px]"
+                className="text-[13px] font-medium"
               >
                 {actionLabel}
-              </button>
+              </GlassButton>
             )}
           </div>
         </div>

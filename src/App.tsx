@@ -1,3 +1,9 @@
+import {
+  GlassButton,
+  GlassProgressiveBlur,
+  GlassProvider,
+  GlassSurface,
+} from '@glass-hq/liquid-glass/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CreateEventView } from './components/CreateEventView';
 import { PollView } from './components/PollView';
@@ -146,74 +152,87 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f9fbf8] text-[#17161b]">
-      <TopBar
-        route={route.kind}
-        currentEventId={route.kind === 'poll' ? route.id : undefined}
-        events={events}
-        onGoHome={() => navigate({ kind: 'home' })}
-        onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
-        onCopyUrl={(kind) => void handleCopyUrl(kind)}
-        copiedKind={copiedKind}
-      />
+    <GlassProvider appearance="light" backdrop="#f9fbf8">
+      <div className="min-h-screen bg-[#f9fbf8] text-[#17161b]">
+        {/* Progressive edge blur beneath floating Liquid Glass TopBar */}
+        <GlassProgressiveBlur page top={76} max={18} />
 
-      {route.kind === 'home' ? (
-        <CreateEventView
+        <TopBar
+          route={route.kind}
+          currentEventId={route.kind === 'poll' ? route.id : undefined}
           events={events}
-          onCreated={(ev) => {
-            setCurrentEvent(ev);
-            void refreshList();
-            navigate({ kind: 'poll', id: ev.id, view: 'answer', created: true });
-          }}
+          onGoHome={() => navigate({ kind: 'home' })}
           onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
-          onToast={showToast}
-        />
-      ) : loading && !currentEvent ? (
-        <div className="mx-auto flex max-w-[1060px] items-center justify-center px-5 py-24 text-[14px] text-[#8a8d87]">
-          読み込み中...
-        </div>
-      ) : error || !currentEvent ? (
-        <div className="mx-auto flex max-w-[520px] flex-col items-center gap-4 px-5 py-24 text-center">
-          <p className="text-[15px] text-[#5e605c]">
-            {error ?? '指定された日程調整が見つかりませんでした'}
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate({ kind: 'home' })}
-            className="focus-ring rounded-full bg-[#17161b] px-5 py-2 text-[13px] font-medium text-[#fefffd]"
-          >
-            新しく日程調整を作る
-          </button>
-        </div>
-      ) : (
-        <PollView
-          event={currentEvent}
-          viewMode={route.view}
-          justCreated={Boolean(route.created)}
-          onDismissCreated={() =>
-            navigate({ kind: 'poll', id: route.id, view: route.view, created: false }, true)
-          }
-          onViewModeChange={(nextView) =>
-            navigate({ kind: 'poll', id: route.id, view: nextView }, true)
-          }
-          onEventUpdated={(updated) => {
-            setCurrentEvent(updated);
-            void refreshList();
-          }}
           onCopyUrl={(kind) => void handleCopyUrl(kind)}
-          onToast={showToast}
+          copiedKind={copiedKind}
         />
-      )}
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="animate-gentle-in fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#17161b] px-4 py-2 text-[13px] font-medium text-[#fefffd] shadow-[0_8px_24px_rgba(23,22,27,0.16)]"
-        >
-          {toast}
-        </div>
-      )}
-    </div>
+        {route.kind === 'home' ? (
+          <CreateEventView
+            events={events}
+            onCreated={(ev) => {
+              setCurrentEvent(ev);
+              void refreshList();
+              navigate({ kind: 'poll', id: ev.id, view: 'answer', created: true });
+            }}
+            onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
+            onToast={showToast}
+          />
+        ) : loading && !currentEvent ? (
+          <div className="mx-auto flex max-w-[1060px] items-center justify-center px-5 py-24 text-[14px] text-[#8a8d87]">
+            読み込み中...
+          </div>
+        ) : error || !currentEvent ? (
+          <div className="mx-auto flex max-w-[520px] flex-col items-center gap-4 px-5 py-24 text-center">
+            <p className="text-[15px] text-[#5e605c]">
+              {error ?? '指定された日程調整が見つかりませんでした'}
+            </p>
+            <GlassButton
+              tint="#17161b"
+              style={{ color: '#fefffd' }}
+              onClick={() => navigate({ kind: 'home' })}
+            >
+              新しく日程調整を作る
+            </GlassButton>
+          </div>
+        ) : (
+          <PollView
+            event={currentEvent}
+            viewMode={route.view}
+            justCreated={Boolean(route.created)}
+            onDismissCreated={() =>
+              navigate({ kind: 'poll', id: route.id, view: route.view, created: false }, true)
+            }
+            onViewModeChange={(nextView) =>
+              navigate({ kind: 'poll', id: route.id, view: nextView }, true)
+            }
+            onEventUpdated={(updated) => {
+              setCurrentEvent(updated);
+              void refreshList();
+            }}
+            onCopyUrl={(kind) => void handleCopyUrl(kind)}
+            onToast={showToast}
+          />
+        )}
+
+        {/* Authentic Liquid Glass floating status toast */}
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-gentle-in fixed bottom-6 left-1/2 z-50 -translate-x-1/2"
+          >
+            <GlassSurface
+              radius="capsule"
+              tint="rgba(23, 22, 27, 0.82)"
+              style={{ color: '#fefffd' }}
+              className="px-4 py-2 text-[13px] font-medium whitespace-nowrap"
+            >
+              {toast}
+            </GlassSurface>
+          </div>
+        )}
+      </div>
+    </GlassProvider>
   );
 }

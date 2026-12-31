@@ -1,4 +1,10 @@
 import {
+  GlassButton,
+  GlassGroup,
+  GlassSegmented,
+  GlassSegmentedItem,
+} from '@glass-hq/liquid-glass/react';
+import {
   CalendarPlus,
   Check,
   Download,
@@ -42,7 +48,6 @@ import {
 import type { Availability, CandidateBlock, PollEvent, PollResponse } from '../types';
 import { CalendarImportPanel } from './CalendarImportPanel';
 import { LiquidCalendar, type HeatmapFilter } from './LiquidCalendar';
-import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 
 interface PollViewProps {
@@ -491,31 +496,33 @@ export function PollView({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <GlassButton
               type="button"
+              tint="#17161b"
+              style={{ color: '#fefffd' }}
               onClick={() => onCopyUrl('answer')}
-              className="focus-ring inline-flex items-center gap-1.5 rounded-full bg-[#17161b] px-3.5 py-1.5 text-[12px] font-medium text-[#fefffd] hover:bg-[#2a2931]"
+              className="text-[12px] font-medium"
             >
               <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>回答用URLをコピー</span>
-            </button>
-            <button
+            </GlassButton>
+            <GlassButton
               type="button"
               onClick={() => onCopyUrl('results')}
-              className="focus-ring inline-flex items-center gap-1.5 rounded-full bg-[#ebedea] px-3.5 py-1.5 text-[12px] font-medium text-[#17161b] hover:bg-[#e1e4df]"
+              className="text-[12px] font-medium"
             >
               <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>結果URLをコピー</span>
-            </button>
+            </GlassButton>
             {onDismissCreated && (
-              <button
+              <GlassButton
                 type="button"
                 aria-label="閉じる"
                 onClick={onDismissCreated}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[#8a8d87] hover:bg-[#ebedea] hover:text-[#17161b]"
+                className="lg-round"
               >
                 <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </button>
+              </GlassButton>
             )}
           </div>
         </div>
@@ -525,77 +532,59 @@ export function PollView({
         {/* Left primary stage: Mode Switcher + Double-Bezel Liquid Surface */}
         <section className="w-full flex-1 lg:max-w-[616px]">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 px-1">
-            {/* Answer vs Results-only Liquid Glass sliding tab bar */}
-            <LiquidSegmentedControl<'answer' | 'results'>
-              role="tablist"
-              ariaLabel="画面切替"
+            {/* Authentic @glass-hq/liquid-glass floating segmented controls */}
+            <GlassSegmented
+              glass
+              kind="tabs"
+              aria-label="画面切替"
               value={viewMode}
-              onChange={onViewModeChange}
-              options={[
-                {
-                  value: 'answer',
-                  label: editingResponseId ? '回答を編集' : '回答する',
-                },
-                {
-                  value: 'results',
-                  label: (
-                    <>
-                      <span>結果を見る</span>
-                      <span className="text-[12px] text-[#8a8d87] tabular-nums">
-                        {event.responses.length}
-                      </span>
-                    </>
-                  ),
-                },
-              ]}
-            />
+              onValueChange={(v) => onViewModeChange(v as 'answer' | 'results')}
+            >
+              <GlassSegmentedItem value="answer">
+                {editingResponseId ? '回答を編集' : '回答する'}
+              </GlassSegmentedItem>
+              <GlassSegmentedItem value="results">
+                <span>結果を見る</span>
+                <span className="text-[12px] opacity-55 tabular-nums">
+                  {event.responses.length}
+                </span>
+              </GlassSegmentedItem>
+            </GlassSegmented>
 
-            {/* Right contextual brush or heatmap filter — Liquid Glass sliding control */}
             {viewMode === 'answer' ? (
               event.allowMaybe ? (
-                <LiquidSegmentedControl<Availability>
-                  ariaLabel="選択スタンプ"
+                <GlassSegmented
+                  glass
+                  aria-label="選択スタンプ"
                   value={brush}
-                  onChange={setBrush}
-                  options={[
-                    {
-                      value: 'ok',
-                      label: (
-                        <>
-                          <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
-                          <span>参加OK</span>
-                        </>
-                      ),
-                    },
-                    {
-                      value: 'maybe',
-                      label: (
-                        <>
-                          <span className="h-2.5 w-2.5 rounded-full bg-[#b8bdb5]" />
-                          <span>調整可 △</span>
-                        </>
-                      ),
-                    },
-                  ]}
-                />
+                  onValueChange={(v) => setBrush(v as Availability)}
+                >
+                  <GlassSegmentedItem value="ok">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
+                    <span>参加OK</span>
+                  </GlassSegmentedItem>
+                  <GlassSegmentedItem value="maybe">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#b8bdb5]" />
+                    <span>調整可 △</span>
+                  </GlassSegmentedItem>
+                </GlassSegmented>
               ) : (
                 <span className="text-[12px] text-[#8a8d87]">○ 参加OKのみ受付</span>
               )
             ) : (
-              <LiquidSegmentedControl<HeatmapFilter>
-                ariaLabel="集計フィルター"
-                size="sm"
+              <GlassSegmented
+                glass
+                aria-label="集計フィルター"
                 value={pinnedMemberId ? 'all' : heatmapFilter}
-                onChange={(key) => {
+                onValueChange={(key) => {
                   setPinnedMemberId(null);
-                  setHeatmapFilter(key);
+                  setHeatmapFilter(key as HeatmapFilter);
                 }}
-                options={[
-                  { value: 'all', label: 'すべて' },
-                  { value: 'majority', label: '過半数' },
-                  { value: 'best', label: '最多のみ' },
-                ]}
-              />
+              >
+                <GlassSegmentedItem value="all">すべて</GlassSegmentedItem>
+                <GlassSegmentedItem value="majority">過半数</GlassSegmentedItem>
+                <GlassSegmentedItem value="best">最多のみ</GlassSegmentedItem>
+              </GlassSegmented>
             )}
           </div>
 
@@ -729,11 +718,11 @@ export function PollView({
               <h1 className="text-[20px] leading-snug font-semibold tracking-[-0.02em] text-[#17161b]">
                 {event.title}
               </h1>
-              <button
+              <GlassButton
                 type="button"
                 onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
                 title={closed ? '回答を再開する' : '回答を締め切る'}
-                className="focus-ring mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--hairline)] bg-[#fefffd] px-2.5 py-1 text-[11px] font-medium text-[#5e605c] transition-colors hover:border-[var(--hairline-strong)] hover:text-[#17161b]"
+                className="shrink-0 text-[12px] font-medium"
               >
                 {closed ? (
                   <>
@@ -746,7 +735,7 @@ export function PollView({
                     <span>受付中</span>
                   </>
                 )}
-              </button>
+              </GlassButton>
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[#8a8d87] tabular-nums">
@@ -774,25 +763,29 @@ export function PollView({
                     {formatSlotKeyJa(event, event.decidedSlot)}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <a
-                    href={buildGoogleCalendarUrl(event, event.decidedSlot)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="focus-ring inline-flex items-center gap-1 rounded-full bg-[#fefffd] px-2.5 py-1 text-[12px] font-medium text-[#17161b] transition-colors hover:bg-[#17161b] hover:text-[#fefffd]"
+                <GlassGroup spacing={6} className="flex items-center gap-1.5">
+                  <GlassButton
+                    render={
+                      <a
+                        href={buildGoogleCalendarUrl(event, event.decidedSlot)}
+                        target="_blank"
+                        rel="noreferrer"
+                      />
+                    }
+                    className="text-[12px] font-medium"
                   >
                     <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>Google</span>
-                  </a>
-                  <button
+                  </GlassButton>
+                  <GlassButton
                     type="button"
                     onClick={() => downloadIcsFile(event, event.decidedSlot!)}
-                    className="focus-ring inline-flex items-center gap-1 rounded-full bg-[#fefffd] px-2.5 py-1 text-[12px] font-medium text-[#17161b] transition-colors hover:bg-[#17161b] hover:text-[#fefffd]"
+                    className="text-[12px] font-medium"
                   >
                     <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>.ics</span>
-                  </button>
-                </div>
+                  </GlassButton>
+                </GlassGroup>
               </div>
             )}
 
@@ -926,29 +919,37 @@ export function PollView({
                 </div>
 
                 <div className="flex items-center gap-2 pt-1">
-                  <button
+                  <GlassButton
                     type="submit"
+                    tint="#17161b"
+                    style={
+                      {
+                        color: '#fefffd',
+                        '--lg-button-height': '40px',
+                      } as React.CSSProperties
+                    }
                     disabled={saving || closed || !name.trim() || totalSelected === 0}
-                    className="focus-ring flex-1 rounded-full bg-[#17161b] px-5 py-2.5 text-[14px] font-medium text-[#fefffd] transition-[background-color,transform,opacity] duration-150 hover:bg-[#2a2931] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-35"
+                    className="flex-1 text-[14px] font-medium"
                   >
                     {saving
                       ? '保存中...'
                       : editingResponseId
                         ? '回答を更新する'
                         : '回答を保存する'}
-                  </button>
+                  </GlassButton>
 
                   {editingResponseId && !closed && (
-                    <button
+                    <GlassButton
                       type="button"
                       disabled={saving}
                       onClick={() => void handleDeleteResponse(editingResponseId)}
                       aria-label="回答を削除"
                       title="この回答を削除"
-                      className="focus-ring flex h-10 w-10 items-center justify-center rounded-full bg-[#ebedea] text-[#5e605c] transition-colors hover:bg-[#e1e4df] hover:text-[#17161b]"
+                      style={{ '--lg-button-height': '40px' } as React.CSSProperties}
+                      className="lg-round"
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                    </button>
+                    </GlassButton>
                   )}
                 </div>
               </form>
@@ -1012,28 +1013,32 @@ export function PollView({
                         </strong>{' '}
                         で回答済み
                       </span>
-                      <button
+                      <GlassButton
                         type="button"
+                        tint="#17161b"
+                        style={{ color: '#fefffd' }}
                         onClick={() => startEditingResponse(mySavedResponse)}
-                        className="focus-ring inline-flex shrink-0 items-center gap-1 rounded-full bg-[#17161b] px-3 py-1 text-[12px] font-medium text-[#fefffd] hover:bg-[#2a2931]"
+                        className="shrink-0 text-[12px] font-medium"
                       >
                         <Pencil className="h-3 w-3" strokeWidth={1.75} />
                         <span>回答を編集</span>
-                      </button>
+                      </GlassButton>
                     </>
                   ) : (
                     <>
                       <span className="text-[13px] text-[#5e605c]">
                         まだ回答していません
                       </span>
-                      <button
+                      <GlassButton
                         type="button"
+                        tint="#17161b"
+                        style={{ color: '#fefffd' }}
                         onClick={() => onViewModeChange('answer')}
-                        className="focus-ring inline-flex shrink-0 items-center gap-1 rounded-full bg-[#17161b] px-3 py-1 text-[12px] font-medium text-[#fefffd] hover:bg-[#2a2931]"
+                        className="shrink-0 text-[12px] font-medium"
                       >
                         <Pencil className="h-3 w-3" strokeWidth={1.75} />
                         <span>自分も回答する</span>
-                      </button>
+                      </GlassButton>
                     </>
                   )}
                 </div>
@@ -1127,33 +1132,36 @@ export function PollView({
                       {activeDetail.label}
                     </h3>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <button
+                      <GlassButton
                         type="button"
+                        tint={event.decidedSlot === activeDetail.slotKey ? '#17161b' : undefined}
+                        style={
+                          event.decidedSlot === activeDetail.slotKey
+                            ? { color: '#fefffd' }
+                            : undefined
+                        }
                         onClick={() =>
                           triggerOrganizerAction({
                             type: 'decide',
                             slotKey: activeDetail.slotKey,
                           })
                         }
-                        className={`focus-ring inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                          event.decidedSlot === activeDetail.slotKey
-                            ? 'bg-[#17161b] text-[#fefffd]'
-                            : 'bg-[#ebedea] text-[#17161b] hover:bg-[#e1e4df]'
-                        }`}
+                        className="text-[11.5px] font-medium"
                       >
                         <Check className="h-3 w-3" strokeWidth={2} />
                         <span>
                           {event.decidedSlot === activeDetail.slotKey ? '決定中' : 'これに決定'}
                         </span>
-                      </button>
-                      <button
+                      </GlassButton>
+                      <GlassButton
                         type="button"
                         title=".icsカレンダーファイルを保存"
+                        aria-label=".ics保存"
                         onClick={() => downloadIcsFile(event, activeDetail.slotKey)}
-                        className="focus-ring flex h-6 w-6 items-center justify-center rounded-full bg-[#ebedea] text-[#5e605c] transition-colors hover:text-[#17161b]"
+                        className="lg-round"
                       >
-                        <Download className="h-3 w-3" strokeWidth={1.75} />
-                      </button>
+                        <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </GlassButton>
                     </div>
                   </div>
 

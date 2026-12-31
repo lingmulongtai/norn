@@ -1,6 +1,9 @@
+@layer theme, base, liquid-glass, components, utilities;
 @import "tailwindcss";
+@import "@glass-hq/liquid-glass/styles.css";
 
 :root {
+  color-scheme: light;
   --paper-bg: #f9fbf8;
   --bezel-bg: #ebedea;
   --card-bg: #fefffd;
@@ -12,6 +15,8 @@
   --maybe-liquid: #d8dcd5;
   --hairline: rgba(23, 22, 27, 0.08);
   --hairline-strong: rgba(23, 22, 27, 0.14);
+  --lg-focus-ring: 2px solid #17161b;
+  --lg-switch-on: #17161b;
 }
 
 @layer base {
@@ -31,7 +36,6 @@
     color: var(--card-bg);
   }
 
-  /* Quiet custom scrollbars */
   * {
     scrollbar-width: thin;
     scrollbar-color: rgba(23, 22, 27, 0.18) transparent;
@@ -71,62 +75,14 @@
   border-radius: 22px;
 }
 
-/* iOS 26 / macOS Liquid Glass Sliding Segmented Control */
-.liquid-glass-track {
-  background: linear-gradient(
-    180deg,
-    rgba(227, 230, 224, 0.92) 0%,
-    rgba(236, 238, 234, 0.86) 100%
-  );
-  box-shadow:
-    inset 0 1px 2px rgba(23, 22, 27, 0.08),
-    inset 0 0 0 1px rgba(23, 22, 27, 0.045),
-    0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-.liquid-glass-thumb {
-  --lg-lift: 0;
-  /* Translucent refractive glass surface: crystal-white settled, clearer magnifying lens while sliding */
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, calc(0.95 - var(--lg-lift) * 0.24)) 0%,
-    rgba(252, 253, 251, calc(0.84 - var(--lg-lift) * 0.36)) 52%,
-    rgba(255, 255, 255, calc(0.92 - var(--lg-lift) * 0.16)) 100%
-  );
-  backdrop-filter: blur(14px) saturate(160%);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
-  box-shadow:
-    /* Specular glass top-rim highlight */
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    /* Refractive inner bottom edge */
-    inset 0 -1px 1px rgba(23, 22, 27, calc(0.05 + var(--lg-lift) * 0.03)),
-    /* Glass outer hairline rim */
-    0 0 0 0.5px rgba(255, 255, 255, 0.75),
-    /* Floating optical elevation shadow */
-    0 calc(2px + var(--lg-lift) * 4px) calc(7px + var(--lg-lift) * 11px)
-      rgba(23, 22, 27, calc(0.09 + var(--lg-lift) * 0.07)),
-    0 1px 2px rgba(23, 22, 27, 0.05);
-  transition: box-shadow 140ms ease;
-}
-
-.liquid-glass-thumb::after {
-  content: '';
-  position: absolute;
-  inset: 1px 6px auto 6px;
-  height: 44%;
-  border-radius: 9999px;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  pointer-events: none;
-}
-
-/* Focus ring matching the obsidian-on-paper palette */
 .focus-ring:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
+}
+
+.lg-round {
+  padding: 0;
+  aspect-ratio: 1;
 }
 
 @keyframes gentle-in {

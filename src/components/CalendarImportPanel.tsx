@@ -1,4 +1,10 @@
 import {
+  GlassButton,
+  GlassSegmented,
+  GlassSegmentedItem,
+  GlassSwitch,
+} from '@glass-hq/liquid-glass/react';
+import {
   Calendar,
   Check,
   ChevronDown,
@@ -22,7 +28,6 @@ import {
 } from '../lib/calendarSync';
 import { parseIcsText, type ExternalCalendarEvent } from '../lib/icsParser';
 import type { PollEvent } from '../types';
-import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 
 interface CalendarImportPanelProps {
   event: PollEvent;
@@ -171,20 +176,19 @@ export function CalendarImportPanel({
 
       {open && (
         <div className="border-t border-[var(--hairline)] px-3.5 pt-3 pb-3.5">
-          {/* Source Selector Tabs — Liquid Glass sliding control */}
+          {/* Native @glass-hq/liquid-glass Segmented Tabs */}
           <div className="mb-3">
-            <LiquidSegmentedControl<SourceTab>
-              ariaLabel="カレンダー読込元"
-              fullWidth
-              size="sm"
+            <GlassSegmented
+              kind="tabs"
+              aria-label="カレンダー読込元"
               value={tab}
-              onChange={setTab}
-              options={[
-                { value: 'ical', label: 'Google / iCal' },
-                { value: 'file', label: '.ics ファイル' },
-                { value: 'sample', label: 'サンプル試用' },
-              ]}
-            />
+              onValueChange={(v) => setTab(v as SourceTab)}
+              className="w-full"
+            >
+              <GlassSegmentedItem value="ical">Google / iCal</GlassSegmentedItem>
+              <GlassSegmentedItem value="file">.ics ファイル</GlassSegmentedItem>
+              <GlassSegmentedItem value="sample">サンプル試用</GlassSegmentedItem>
+            </GlassSegmented>
           </div>
 
           {tab === 'ical' && (
@@ -216,7 +220,7 @@ export function CalendarImportPanel({
                   </ol>
                 )}
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <input
                     id="ical-url-input"
                     type="url"
@@ -225,28 +229,30 @@ export function CalendarImportPanel({
                     placeholder="https://calendar.google.com/.../basic.ics"
                     className="focus-ring min-w-0 flex-1 rounded-xl border border-[var(--hairline-strong)] bg-[#f9fbf8] px-3 py-2 text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87]"
                   />
-                  <button
+                  <GlassButton
                     type="submit"
+                    tint="#17161b"
+                    style={{ color: '#fefffd' }}
                     disabled={busyLoading || !icalUrl.trim()}
-                    className="focus-ring shrink-0 rounded-xl bg-[#17161b] px-3 py-2 text-[12px] font-medium text-[#fefffd] hover:bg-[#2a2931] disabled:opacity-35"
+                    className="shrink-0 text-[12px] font-medium"
                   >
                     {busyLoading ? '取得中' : '読込'}
-                  </button>
+                  </GlassButton>
                 </div>
               </form>
 
               {/* Direct Google OAuth option */}
               <div className="border-t border-[var(--hairline)] pt-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <button
+                  <GlassButton
                     type="button"
                     disabled={busyLoading}
                     onClick={() => void handleGoogleOauth()}
-                    className="focus-ring inline-flex items-center gap-1.5 rounded-full bg-[#ebedea] px-3 py-1.5 text-[12px] font-medium text-[#17161b] transition-colors hover:bg-[#e1e4df] disabled:opacity-40"
+                    className="text-[12px] font-medium"
                   >
                     <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>Googleアカウントで直接連携</span>
-                  </button>
+                  </GlassButton>
                   <button
                     type="button"
                     onClick={() => setShowOauthConfig((v) => !v)}
@@ -347,14 +353,14 @@ export function CalendarImportPanel({
               <p className="text-[12px] leading-relaxed text-[#5e605c]">
                 実カレンダーを繋ぐ前に、授業・バイト・終日予定などのサンプル予定を重ね表示して自動入力の動きを試せます。
               </p>
-              <button
+              <GlassButton
                 type="button"
                 onClick={handleLoadSample}
-                className="focus-ring inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#ebedea] px-3.5 py-2 text-[12.5px] font-medium text-[#17161b] transition-colors hover:bg-[#e1e4df]"
+                className="w-full text-[12.5px] font-medium"
               >
                 <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
                 <span>サンプル予定を読み込んで試す</span>
-              </button>
+              </GlassButton>
             </div>
           )}
 
@@ -378,58 +384,52 @@ export function CalendarImportPanel({
                 </button>
               </div>
 
-              {/* Buffer & All-day options */}
-              <div className="space-y-2 rounded-xl bg-[#f4f5f2] px-3 py-2.5">
+              {/* Buffer & All-day options using native Liquid Glass controls */}
+              <div className="space-y-2.5 rounded-xl bg-[#f4f5f2] px-3 py-2.5">
                 {event.granularity !== 'date' && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11.5px] text-[#5e605c]">移動バッファ</span>
-                    <div className="inline-flex items-center gap-1">
-                      {[0, 30, 60].map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => onChangeBuffer(m)}
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors ${
-                            bufferMinutes === m
-                              ? 'bg-[#17161b] text-[#fefffd]'
-                              : 'bg-[#fefffd] text-[#5e605c] hover:text-[#17161b]'
-                          }`}
-                        >
-                          {m === 0 ? 'なし' : `${m}分`}
-                        </button>
-                      ))}
-                    </div>
+                    <GlassSegmented
+                      aria-label="移動バッファ"
+                      value={String(bufferMinutes)}
+                      onValueChange={(v) => onChangeBuffer(Number(v))}
+                    >
+                      <GlassSegmentedItem value="0">なし</GlassSegmentedItem>
+                      <GlassSegmentedItem value="30">30分</GlassSegmentedItem>
+                      <GlassSegmentedItem value="60">60分</GlassSegmentedItem>
+                    </GlassSegmented>
                   </div>
                 )}
 
-                <label className="flex cursor-pointer items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[11.5px] text-[#5e605c]">終日予定も「予定あり」扱い</span>
-                  <input
-                    type="checkbox"
+                  <GlassSwitch
                     checked={treatAllDayAsBusy}
-                    onChange={(e) => onChangeTreatAllDay(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-[#17161b]"
+                    onCheckedChange={onChangeTreatAllDay}
+                    aria-label="終日予定も予定あり扱い"
                   />
-                </label>
+                </div>
               </div>
 
               {/* Auto-Fill Actions */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
+              <div className="flex flex-wrap items-center gap-2">
+                <GlassButton
                   type="button"
+                  tint="#17161b"
+                  style={{ color: '#fefffd' }}
                   onClick={onAutoFillFree}
-                  className="focus-ring inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#17161b] px-3.5 py-2 text-[12px] font-medium text-[#fefffd] transition-colors hover:bg-[#2a2931]"
+                  className="flex-1 text-[12px] font-medium"
                 >
                   <Wand2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                   <span>空き枠を自動で ○ にする</span>
-                </button>
-                <button
+                </GlassButton>
+                <GlassButton
                   type="button"
                   onClick={onPruneBusy}
-                  className="focus-ring whitespace-nowrap rounded-full bg-[#ebedea] px-3 py-2 text-[12px] font-medium text-[#17161b] transition-colors hover:bg-[#e1e4df]"
+                  className="text-[12px] font-medium"
                 >
                   予定ありを外す
-                </button>
+                </GlassButton>
               </div>
             </div>
           )}

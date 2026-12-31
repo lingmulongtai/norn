@@ -1,3 +1,8 @@
+import {
+  GlassButton,
+  GlassToolbar,
+  GlassToolbarButton,
+} from '@glass-hq/liquid-glass/react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -328,43 +333,41 @@ export function LiquidCalendar({
     <div className="bezel-frame select-none">
       <div className="bezel-card px-4 pt-4 pb-5 sm:px-7 sm:pt-6 sm:pb-7">
         <div className="mb-4 flex items-center justify-between gap-2 sm:mb-5 sm:gap-3">
-          <div className="flex min-w-0 items-center gap-1">
+          <div className="flex min-w-0 items-center gap-2">
             <h2 className="whitespace-nowrap text-[17px] font-semibold tracking-[-0.025em] text-[#17161b] tabular-nums sm:text-[22px]">
               {formatMonthHeading(month)}
             </h2>
-            <div className="ml-0.5 flex shrink-0 items-center gap-0.5 sm:ml-1">
-              <button
+            <GlassToolbar aria-label="月を切り替え">
+              <GlassToolbarButton
                 type="button"
                 aria-label="前の月"
                 onClick={() => handleMonthStep(-1)}
-                className="focus-ring flex h-6 w-6 items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-[#efeef1] hover:text-[#17161b] sm:h-7 sm:w-7"
               >
                 <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-              <button
+              </GlassToolbarButton>
+              <GlassToolbarButton
                 type="button"
                 aria-label="次の月"
                 onClick={() => handleMonthStep(1)}
-                className="focus-ring flex h-6 w-6 items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-[#efeef1] hover:text-[#17161b] sm:h-7 sm:w-7"
               >
                 <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-            </div>
+              </GlassToolbarButton>
+            </GlassToolbar>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
             <span className="whitespace-nowrap text-[12px] font-normal text-[#5e605c] tabular-nums sm:text-[14px]">
               {statusText}
             </span>
             {actionLabel && onAction && (
-              <button
+              <GlassButton
                 type="button"
                 disabled={actionDisabled}
                 onClick={onAction}
-                className="focus-ring whitespace-nowrap rounded-full bg-[#ebedea] px-3 py-1 text-[12px] font-medium text-[#17161b] transition-[background-color,transform,opacity] duration-150 hover:bg-[#e1e4df] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:px-4.5 sm:py-1.5 sm:text-[14px]"
+                className="text-[13px] font-medium"
               >
                 {actionLabel}
-              </button>
+              </GlassButton>
             )}
           </div>
         </div>
