@@ -61,6 +61,7 @@ export function LiquidSegmentedControl<T extends string>({
     startX: 0,
     grabOffset: 0,
     currentCandidate: value,
+    lastPointerCommitTs: 0,
   });
 
   const activeIdx = Math.max(
@@ -268,6 +269,7 @@ export function LiquidSegmentedControl<T extends string>({
       startX: e.clientX,
       grabOffset,
       currentCandidate: value,
+      lastPointerCommitTs: dragRef.current.lastPointerCommitTs,
     };
 
     p.targetLift = 1;
@@ -347,6 +349,7 @@ export function LiquidSegmentedControl<T extends string>({
 
     d.active = false;
     d.pointerId = -1;
+    d.lastPointerCommitTs = performance.now();
     setDragging(false);
     setPreviewValue(chosenValue);
 
@@ -412,6 +415,13 @@ export function LiquidSegmentedControl<T extends string>({
             aria-label={opt.ariaLabel}
             aria-selected={role === 'tablist' ? selected : undefined}
             aria-checked={role === 'radiogroup' ? selected : undefined}
+            onClick={() => {
+              // Skip duplicate click right after pointerUp already committed the gesture
+              if (performance.now() - dragRef.current.lastPointerCommitTs < 120) return;
+              if (opt.value !== value) {
+                onChange(opt.value);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'ArrowRight') {
                 e.preventDefault();
