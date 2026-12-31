@@ -11,6 +11,10 @@ import { MyEventsView, type MyEventItem } from './components/MyEventsView';
 import { NornMark } from './components/NornMark';
 import { PollView } from './components/PollView';
 import { TopBar } from './components/TopBar';
+import {
+  UnsavedChangesDialog,
+  type UnsavedContext,
+} from './components/UnsavedChangesDialog';
 import { deleteEventApi, fetchEvent, fetchEventsByIds } from './lib/api';
 import {
   getTrackedEvent,
@@ -53,6 +57,19 @@ function parseLocation(): RouteState {
   return { kind: 'home' };
 }
 
+function routeToUrl(next: RouteState): string {
+  if (next.kind === 'new') return '/new';
+  if (next.kind === 'edit') return `/e/${next.id}/edit`;
+  if (next.kind === 'poll') {
+    const qs = new URLSearchParams();
+    if (next.view === 'results') qs.set('view', 'results');
+    if (next.created) qs.set('created', '1');
+    const queryStr = qs.toString();
+    return `/e/${next.id}${queryStr ? `?${queryStr}` : ''}`;
+  }
+  return '/';
+}
+
 export function App() {
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
   const [myItems, setMyItems] = useState<MyEventItem[]>([]);
@@ -65,38 +82,108 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  // Unsaved-changes guard state (both in-app confirmation modal and browser beforeunload)
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [unsavedContext, setUnsavedContext] = useState<UnsavedContext>('create');
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const dirtyRef = useRef(false);
+  const currentUrlRef = useRef<string>(
+    `${window.location.pathname}${window.location.search}`,
+  );
+
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  const navigate = useCallback((next: RouteState, replace = false) => {
-    let url = '/';
-    if (next.kind === 'new') {
-      url = '/new';
-    } else if (next.kind === 'edit') {
-      url = `/e/${next.id}/edit`;
-    } else if (next.kind === 'poll') {
-      const qs = new URLSearchParams();
-      if (next.view === 'results') qs.set('view', 'results');
-      if (next.created) qs.set('created', '1');
-      const queryStr = qs.toString();
-      url = `/e/${next.id}${queryStr ? `?${queryStr}` : ''}`;
-    }
-    const currentUrl = `${window.location.pathname}${window.location.search}`;
-    if (currentUrl !== url) {
-      if (replace) window.history.replaceState(null, '', url);
-      else window.history.pushState(null, '', url);
-    }
-    setRoute(next);
+  const clearDirty = useCallback(() => {
+    dirtyRef.current = false;
+    setHasUnsavedChanges(false);
+    setPendingAction(null);
   }, []);
 
+  const handleCreateDirty = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+    setHasUnsavedChanges(dirty);
+    if (dirty) setUnsavedContext('create');
+  }, []);
+
+  const handleEditDirty = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+    setHasUnsavedChanges(dirty);
+    if (dirty) setUnsavedContext('edit');
+  }, []);
+
+  const handleAnswerDirty = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+    setHasUnsavedChanges(dirty);
+    if (dirty) setUnsavedContext('answer');
+  }, []);
+
+  const navigate = useCallback(
+    (next: RouteState, replace = false) => {
+      const url = routeToUrl(next);
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+      if (currentUrl !== url) {
+        if (replace) window.history.replaceState(null, '', url);
+        else window.history.pushState(null, '', url);
+      }
+      currentUrlRef.current = url;
+      setRoute(next);
+    },
+    [],
+  );
+
+  const guardedRun = useCallback((action: () => void) => {
+    if (dirtyRef.current) {
+      setPendingAction(() => action);
+      return;
+    }
+    action();
+  }, []);
+
+  const guardedNavigate = useCallback(
+    (next: RouteState) => {
+      const targetUrl = routeToUrl(next);
+      if (targetUrl === currentUrlRef.current) return;
+      guardedRun(() => {
+        clearDirty();
+        navigate(next);
+      });
+    },
+    [guardedRun, clearDirty, navigate],
+  );
+
   useEffect(() => {
-    const onPop = () => setRoute(parseLocation());
+    const onPop = () => {
+      const next = parseLocation();
+      const nextUrl = `${window.location.pathname}${window.location.search}`;
+      if (dirtyRef.current && nextUrl !== currentUrlRef.current) {
+        // Restore URL while asking the user whether to discard unsaved edits
+        window.history.pushState(null, '', currentUrlRef.current);
+        setPendingAction(() => () => {
+          clearDirty();
+          navigate(next);
+        });
+        return;
+      }
+      currentUrlRef.current = nextUrl;
+      setRoute(next);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [clearDirty, navigate]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsavedChanges]);
 
   useEffect(() => {
     let active = true;
@@ -279,20 +366,28 @@ export function App() {
             route.kind === 'poll' || route.kind === 'edit' ? route.id : undefined
           }
           items={myItems}
-          onGoHome={() => {
-            setCopyTemplate(null);
-            navigate({ kind: 'home' });
-          }}
-          onCreateNew={() => {
-            setCopyTemplate(null);
-            navigate({ kind: 'new' });
-          }}
+          onGoHome={() =>
+            guardedRun(() => {
+              clearDirty();
+              setCopyTemplate(null);
+              navigate({ kind: 'home' });
+            })
+          }
+          onCreateNew={() =>
+            guardedRun(() => {
+              clearDirty();
+              setCopyTemplate(null);
+              navigate({ kind: 'new' });
+            })
+          }
           onBackToPoll={
             route.kind === 'edit'
-              ? () => navigate({ kind: 'poll', id: route.id, view: 'answer' })
+              ? () => guardedNavigate({ kind: 'poll', id: route.id, view: 'answer' })
               : undefined
           }
-          onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
+          onSelectEvent={(id, view = 'answer') =>
+            guardedNavigate({ kind: 'poll', id, view })
+          }
           onCopyUrl={(kind) => void handleCopyUrl(kind)}
           copiedKind={copiedKind}
         />
@@ -317,7 +412,9 @@ export function App() {
             <CreateEventView
               initialTemplate={copyTemplate}
               onClearTemplate={() => setCopyTemplate(null)}
+              onDirtyChange={handleCreateDirty}
               onCreated={(ev, creatorToken) => {
+                clearDirty();
                 trackCreatedEvent(ev.id, creatorToken);
                 setCurrentEvent(ev);
                 void refreshMyEvents();
@@ -346,13 +443,15 @@ export function App() {
             <CreateEventView
               editingEvent={currentEvent}
               creatorToken={getTrackedEvent(currentEvent.id)?.creatorToken}
+              onDirtyChange={handleEditDirty}
               onUpdated={(updated) => {
+                clearDirty();
                 setCurrentEvent(updated);
                 void refreshMyEvents();
                 navigate({ kind: 'poll', id: updated.id, view: 'answer' });
               }}
               onCancelEdit={() =>
-                navigate({ kind: 'poll', id: currentEvent.id, view: 'answer' })
+                guardedNavigate({ kind: 'poll', id: currentEvent.id, view: 'answer' })
               }
               onToast={showToast}
             />
@@ -367,7 +466,8 @@ export function App() {
               onViewModeChange={(nextView) =>
                 navigate({ kind: 'poll', id: route.id, view: nextView }, true)
               }
-              onEditEvent={() => navigate({ kind: 'edit', id: route.id })}
+              onEditEvent={() => guardedNavigate({ kind: 'edit', id: route.id })}
+              onDirtyChange={handleAnswerDirty}
               onEventUpdated={(updated) => {
                 setCurrentEvent(updated);
                 void refreshMyEvents();
@@ -425,6 +525,18 @@ export function App() {
             </GlassSurface>
           </div>
         )}
+
+        {/* In-app unsaved changes confirmation dialog */}
+        <UnsavedChangesDialog
+          open={Boolean(pendingAction)}
+          context={unsavedContext}
+          onStay={() => setPendingAction(null)}
+          onDiscard={() => {
+            const run = pendingAction;
+            setPendingAction(null);
+            run?.();
+          }}
+        />
       </div>
     </GlassProvider>
   );

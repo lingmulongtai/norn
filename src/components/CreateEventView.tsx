@@ -51,6 +51,7 @@ interface CreateEventViewProps {
   onCreated?: (event: PollEvent, creatorToken: string) => void;
   onUpdated?: (event: PollEvent) => void;
   onCancelEdit?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onToast: (message: string) => void;
 }
 
@@ -103,6 +104,7 @@ export function CreateEventView({
   onCreated,
   onUpdated,
   onCancelEdit,
+  onDirtyChange,
   onToast,
 }: CreateEventViewProps) {
   const isEditMode = Boolean(editingEvent);
@@ -217,6 +219,89 @@ export function CreateEventView({
     () => Object.keys(candidateMarks).sort(),
     [candidateMarks],
   );
+
+  const baselineSnapshot = useMemo(() => {
+    const src = editingEvent ?? initialTemplate;
+    const dl = splitDeadline(editingEvent?.deadline);
+    const basePeriods = src?.timeConfig.periods.length
+      ? src.timeConfig.periods.map((p) => ({
+          id: p.id,
+          label: p.label,
+          start: p.start ?? '',
+          end: p.end ?? '',
+        }))
+      : DEFAULT_PERIODS.map((p) => ({
+          id: p.id,
+          label: p.label,
+          start: p.start ?? '',
+          end: p.end ?? '',
+        }));
+    return JSON.stringify({
+      title: editingEvent
+        ? editingEvent.title
+        : initialTemplate
+          ? `${initialTemplate.title}（コピー）`
+          : '',
+      description: src?.description ?? '',
+      granularity: src?.granularity ?? 'date',
+      dates: src ? [...src.candidateDates].sort() : [],
+      startMinute: src?.timeConfig.startMinute ?? 10 * 60,
+      endMinute: src?.timeConfig.endMinute ?? 21 * 60,
+      stepMinutes: src?.timeConfig.stepMinutes ?? 60,
+      periods: basePeriods,
+      allowMaybe: src?.allowMaybe ?? true,
+      deadline: dl.date ? `${dl.date}T${dl.time}` : '',
+      passcode: '',
+    });
+  }, [editingEvent, initialTemplate]);
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        title,
+        description,
+        granularity,
+        dates: selectedDates,
+        startMinute,
+        endMinute,
+        stepMinutes,
+        periods: periods.map((p) => ({
+          id: p.id,
+          label: p.label,
+          start: p.start ?? '',
+          end: p.end ?? '',
+        })),
+        allowMaybe,
+        deadline: deadlineValue,
+        passcode: isEditMode ? '' : passcode,
+      }),
+    [
+      title,
+      description,
+      granularity,
+      selectedDates,
+      startMinute,
+      endMinute,
+      stepMinutes,
+      periods,
+      allowMaybe,
+      deadlineValue,
+      isEditMode,
+      passcode,
+    ],
+  );
+
+  const isDirty = currentSnapshot !== baselineSnapshot;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   const deadlinePresets = useMemo(() => {
     const todayIso = addDaysFromToday(0);

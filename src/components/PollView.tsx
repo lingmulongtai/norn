@@ -61,6 +61,7 @@ interface PollViewProps {
   onViewModeChange: (next: 'answer' | 'results') => void;
   onEditEvent: () => void;
   onEventUpdated: (ev: PollEvent) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onCopyUrl: (kind: 'answer' | 'results') => void;
   onToast: (message: string) => void;
 }
@@ -95,6 +96,7 @@ export function PollView({
   onViewModeChange,
   onEditEvent,
   onEventUpdated,
+  onDirtyChange,
   onCopyUrl,
   onToast,
 }: PollViewProps) {
@@ -199,6 +201,44 @@ export function PollView({
     () => (myIdentityId ? event.responses.find((r) => r.id === myIdentityId) ?? null : null),
     [myIdentityId, event.responses],
   );
+
+  const editingTarget = useMemo(
+    () =>
+      editingResponseId
+        ? event.responses.find((r) => r.id === editingResponseId) ?? null
+        : null,
+    [editingResponseId, event.responses],
+  );
+
+  const isDirty = useMemo(() => {
+    if (closed) return false;
+    if (editingTarget) {
+      if (name !== editingTarget.name) return true;
+      if (comment !== editingTarget.comment) return true;
+      const draftKeys = Object.keys(draftMarks);
+      const savedKeys = Object.keys(editingTarget.marks);
+      if (draftKeys.length !== savedKeys.length) return true;
+      for (const k of draftKeys) {
+        if (draftMarks[k] !== editingTarget.marks[k]) return true;
+      }
+      return false;
+    }
+    return (
+      name.trim().length > 0 ||
+      comment.trim().length > 0 ||
+      Object.keys(draftMarks).length > 0
+    );
+  }, [closed, editingTarget, name, comment, draftMarks]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   const { okCount, maybeCount, totalSelected } = useMemo(() => {
     let ok = 0;
