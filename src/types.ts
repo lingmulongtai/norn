@@ -57,6 +57,8 @@ export interface PollSummary {
   granularity: ScheduleGranularity;
   defaultMonth: string;
   candidateCount: number;
+  dateRangeStart: string | null;
+  dateRangeEnd: string | null;
   responseCount: number;
   closed: boolean;
   decidedSlot: string | null;

@@ -22,8 +22,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
-export async function fetchEvents(): Promise<PollSummary[]> {
-  const data = await requestJson<{ events: PollSummary[] }>('/api/events');
+export async function fetchEventsByIds(ids: string[]): Promise<PollSummary[]> {
+  if (ids.length === 0) return [];
+  const qs = new URLSearchParams({ ids: ids.join(',') });
+  const data = await requestJson<{ events: PollSummary[] }>(`/api/events?${qs.toString()}`);
   return data.events;
 }
 
@@ -42,12 +44,25 @@ export async function createEventApi(payload: {
   allowMaybe: boolean;
   deadline: string | null;
   passcode?: string;
-}): Promise<PollEvent> {
-  const data = await requestJson<{ event: PollEvent }>('/api/events', {
+}): Promise<{ event: PollEvent; creatorToken: string }> {
+  return requestJson<{ event: PollEvent; creatorToken: string }>('/api/events', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  return data.event;
+}
+
+export async function deleteEventApi(
+  eventId: string,
+  auth?: { creatorToken?: string; passcode?: string },
+): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>(`/api/events/${encodeURIComponent(eventId)}`, {
+    method: 'DELETE',
+    headers: auth?.creatorToken ? { 'X-Creator-Token': auth.creatorToken } : undefined,
+    body: JSON.stringify({
+      creatorToken: auth?.creatorToken,
+      passcode: auth?.passcode,
+    }),
+  });
 }
 
 export async function submitResponseApi(

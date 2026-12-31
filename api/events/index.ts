@@ -1,4 +1,4 @@
-import { createEvent, listEvents } from '../../server/store.js';
+import { createEvent, listEventsByIds } from '../../server/store.js';
 import type { ScheduleGranularity, TimeConfig } from '../../src/types.js';
 
 function json(data: unknown, status = 200): Response {
@@ -11,9 +11,11 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
   try {
-    return json({ events: await listEvents() }, 200);
+    const idsParam = new URL(request.url).searchParams.get('ids') ?? '';
+    const ids = idsParam ? idsParam.split(',').filter(Boolean) : [];
+    return json({ events: await listEventsByIds(ids) }, 200);
   } catch (err) {
     return json({ error: err instanceof Error ? err.message : 'Failed to list events' }, 500);
   }
@@ -22,7 +24,7 @@ export async function GET(): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    const ev = await createEvent({
+    const created = await createEvent({
       title: String(body.title ?? ''),
       description: typeof body.description === 'string' ? body.description : '',
       granularity: body.granularity as ScheduleGranularity | undefined,
@@ -31,13 +33,13 @@ export async function POST(request: Request): Promise<Response> {
           ? (body.timeConfig as Partial<TimeConfig>)
           : undefined,
       candidateDates: Array.isArray(body.candidateDates) ? body.candidateDates.map(String) : [],
-      defaultMonth: String(body.defaultMonth ?? '2027-03'),
+      defaultMonth: String(body.defaultMonth ?? new Date().toISOString().slice(0, 7)),
       allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : true,
       deadline:
         body.deadline === null || typeof body.deadline === 'string' ? body.deadline : null,
       passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
     });
-    return json({ event: ev }, 201);
+    return json(created, 201);
   } catch (err) {
     return json({ error: err instanceof Error ? err.message : 'Failed to create event' }, 500);
   }

@@ -8,7 +8,7 @@ import {
   deleteResponse,
   fetchIcsUrlSafe,
   getEvent,
-  listEvents,
+  listEventsByIds,
   updateEvent,
   upsertResponse,
 } from './server/store';
@@ -68,13 +68,15 @@ function localApiPlugin(): Plugin {
         }
 
         if (pathname === '/api/events' && method === 'GET') {
-          sendJson(res, 200, { events: await listEvents() });
+          const idsParam = url.searchParams.get('ids') ?? '';
+          const ids = idsParam ? idsParam.split(',').filter(Boolean) : [];
+          sendJson(res, 200, { events: await listEventsByIds(ids) });
           return;
         }
 
         if (pathname === '/api/events' && method === 'POST') {
           const body = await readJsonBody(req);
-          const ev = await createEvent({
+          const created = await createEvent({
             title: String(body.title ?? ''),
             description: typeof body.description === 'string' ? body.description : '',
             granularity: body.granularity as ScheduleGranularity | undefined,
@@ -85,7 +87,7 @@ function localApiPlugin(): Plugin {
             candidateDates: Array.isArray(body.candidateDates)
               ? body.candidateDates.map(String)
               : [],
-            defaultMonth: String(body.defaultMonth ?? '2027-03'),
+            defaultMonth: String(body.defaultMonth ?? new Date().toISOString().slice(0, 7)),
             allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : true,
             deadline:
               body.deadline === null || typeof body.deadline === 'string'
@@ -93,7 +95,7 @@ function localApiPlugin(): Plugin {
                 : null,
             passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
           });
-          sendJson(res, 201, { event: ev });
+          sendJson(res, 201, created);
           return;
         }
 
@@ -134,10 +136,15 @@ function localApiPlugin(): Plugin {
 
         if (eventMatch && method === 'DELETE') {
           const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
-          const result = await deleteEvent(
-            eventMatch[1],
-            typeof body.passcode === 'string' ? body.passcode : undefined,
-          );
+          const headerToken =
+            typeof req.headers['x-creator-token'] === 'string'
+              ? req.headers['x-creator-token']
+              : undefined;
+          const result = await deleteEvent(eventMatch[1], {
+            passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
+            creatorToken:
+              typeof body.creatorToken === 'string' ? body.creatorToken : headerToken,
+          });
           if ('error' in result) {
             sendJson(res, result.status, { error: result.error });
             return;

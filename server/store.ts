@@ -15,6 +15,7 @@ import {
 
 interface StoredPollEvent extends Omit<PollEvent, 'hasPasscode'> {
   passcodeHash: string | null;
+  creatorTokenHash?: string | null;
 }
 
 interface StoreFile {
@@ -22,7 +23,7 @@ interface StoreFile {
   events: Record<string, StoredPollEvent>;
 }
 
-const STORE_VERSION = 3;
+const STORE_VERSION = 4;
 const BLOB_PATH = 'norn/store.json';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
@@ -31,294 +32,22 @@ function useVercelBlob(): boolean {
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 }
 
-function hashPasscode(code: string): string {
-  return crypto.createHash('sha256').update(`norn-v1:${code.trim()}`).digest('hex');
+function hashSecret(namespace: string, secret: string): string {
+  return crypto.createHash('sha256').update(`norn-${namespace}:${secret.trim()}`).digest('hex');
 }
 
-function createSeedStore(): StoreFile {
-  const march2027: string[] = [];
-  for (let d = 1; d <= 31; d++) {
-    march2027.push(`2027-03-${d < 10 ? `0${d}` : d}`);
-  }
+function hashPasscode(code: string): string {
+  return hashSecret('v1', code);
+}
 
+function hashCreatorToken(token: string): string {
+  return hashSecret('creator-v1', token);
+}
+
+function createEmptyStore(): StoreFile {
   return {
     version: STORE_VERSION,
-    events: {
-      'spring-walk': {
-        id: 'spring-walk',
-        title: '春の撮影会・日程調整',
-        description:
-          '桜の時期に合わせて日帰りで撮りに行く予定です。行ける日をなぞって回答してください。',
-        granularity: 'date',
-        timeConfig: DEFAULT_TIME_CONFIG,
-        candidateDates: march2027,
-        defaultMonth: '2027-03',
-        allowMaybe: true,
-        deadline: null,
-        closed: false,
-        decidedSlot: null,
-        passcodeHash: null,
-        createdAt: '2027-02-20T09:00:00.000Z',
-        responses: [
-          {
-            id: 'r-aoi',
-            name: 'あおい',
-            comment: '早朝スタートでも大丈夫です',
-            marks: {
-              '2027-03-09': 'ok',
-              '2027-03-10': 'ok',
-              '2027-03-13': 'ok',
-              '2027-03-14': 'ok',
-              '2027-03-17': 'ok',
-              '2027-03-20': 'ok',
-              '2027-03-21': 'maybe',
-              '2027-03-27': 'ok',
-            },
-            updatedAt: '2027-02-21T11:20:00.000Z',
-          },
-          {
-            id: 'r-haruto',
-            name: 'はると',
-            comment: '20日は午後から合流なら行けます',
-            marks: {
-              '2027-03-06': 'ok',
-              '2027-03-07': 'ok',
-              '2027-03-13': 'ok',
-              '2027-03-14': 'ok',
-              '2027-03-18': 'maybe',
-              '2027-03-19': 'ok',
-              '2027-03-20': 'maybe',
-              '2027-03-21': 'ok',
-              '2027-03-27': 'ok',
-              '2027-03-28': 'ok',
-            },
-            updatedAt: '2027-02-21T14:05:00.000Z',
-          },
-          {
-            id: 'r-mio',
-            name: 'みお',
-            comment: '雨天順延なら21日も空けておきます',
-            marks: {
-              '2027-03-10': 'maybe',
-              '2027-03-11': 'ok',
-              '2027-03-12': 'ok',
-              '2027-03-13': 'maybe',
-              '2027-03-14': 'ok',
-              '2027-03-20': 'ok',
-              '2027-03-21': 'ok',
-              '2027-03-27': 'maybe',
-            },
-            updatedAt: '2027-02-22T08:40:00.000Z',
-          },
-          {
-            id: 'r-ren',
-            name: 'れん',
-            comment: '三脚とNDフィルター持っていきます',
-            marks: {
-              '2027-03-09': 'ok',
-              '2027-03-10': 'ok',
-              '2027-03-13': 'ok',
-              '2027-03-14': 'ok',
-              '2027-03-17': 'maybe',
-              '2027-03-20': 'ok',
-              '2027-03-26': 'ok',
-              '2027-03-27': 'ok',
-            },
-            updatedAt: '2027-02-22T19:15:00.000Z',
-          },
-          {
-            id: 'r-saki',
-            name: 'さき',
-            comment: '14日か20日が動きやすいです',
-            marks: {
-              '2027-03-13': 'ok',
-              '2027-03-14': 'ok',
-              '2027-03-19': 'maybe',
-              '2027-03-20': 'ok',
-              '2027-03-21': 'ok',
-              '2027-03-27': 'ok',
-              '2027-03-28': 'maybe',
-            },
-            updatedAt: '2027-02-23T10:30:00.000Z',
-          },
-        ],
-      },
-      'exhibition-mtg': {
-        id: 'exhibition-mtg',
-        title: '展示打ち合わせ・時間調整',
-        description:
-          'レイアウトとプリント発注の確認で1〜2時間ほど集まります。空いている時間帯をなぞってください。',
-        granularity: 'time',
-        timeConfig: {
-          startMinute: 10 * 60,
-          endMinute: 21 * 60,
-          stepMinutes: 60,
-          periods: DEFAULT_PERIODS,
-        },
-        candidateDates: [
-          '2027-03-13',
-          '2027-03-14',
-          '2027-03-15',
-          '2027-03-16',
-          '2027-03-17',
-          '2027-03-18',
-          '2027-03-19',
-          '2027-03-20',
-          '2027-03-21',
-        ],
-        defaultMonth: '2027-03',
-        allowMaybe: true,
-        deadline: null,
-        closed: false,
-        decidedSlot: null,
-        passcodeHash: null,
-        createdAt: '2027-02-24T10:00:00.000Z',
-        responses: [
-          {
-            id: 'r-mtg-1',
-            name: 'あおい',
-            comment: '14日の午後なら長めに取れます',
-            marks: {
-              '2027-03-13T13:00': 'ok',
-              '2027-03-13T14:00': 'ok',
-              '2027-03-13T15:00': 'ok',
-              '2027-03-14T13:00': 'ok',
-              '2027-03-14T14:00': 'ok',
-              '2027-03-14T15:00': 'ok',
-              '2027-03-14T16:00': 'ok',
-              '2027-03-15T18:00': 'ok',
-              '2027-03-15T19:00': 'ok',
-              '2027-03-16T18:00': 'maybe',
-              '2027-03-16T19:00': 'ok',
-              '2027-03-20T14:00': 'ok',
-              '2027-03-20T15:00': 'ok',
-            },
-            updatedAt: '2027-02-24T12:00:00.000Z',
-          },
-          {
-            id: 'r-mtg-2',
-            name: 'はると',
-            comment: '平日は18時以降ならオンライン可',
-            marks: {
-              '2027-03-13T14:00': 'maybe',
-              '2027-03-13T15:00': 'ok',
-              '2027-03-14T13:00': 'ok',
-              '2027-03-14T14:00': 'ok',
-              '2027-03-14T15:00': 'ok',
-              '2027-03-15T18:00': 'ok',
-              '2027-03-15T19:00': 'ok',
-              '2027-03-15T20:00': 'ok',
-              '2027-03-17T18:00': 'ok',
-              '2027-03-17T19:00': 'ok',
-              '2027-03-20T14:00': 'ok',
-              '2027-03-20T15:00': 'maybe',
-            },
-            updatedAt: '2027-02-24T14:15:00.000Z',
-          },
-          {
-            id: 'r-mtg-3',
-            name: 'みお',
-            comment: '14日13時〜16時がベストです',
-            marks: {
-              '2027-03-13T10:00': 'ok',
-              '2027-03-13T11:00': 'ok',
-              '2027-03-14T12:00': 'maybe',
-              '2027-03-14T13:00': 'ok',
-              '2027-03-14T14:00': 'ok',
-              '2027-03-14T15:00': 'ok',
-              '2027-03-14T16:00': 'ok',
-              '2027-03-16T18:00': 'ok',
-              '2027-03-16T19:00': 'ok',
-              '2027-03-21T13:00': 'ok',
-              '2027-03-21T14:00': 'ok',
-            },
-            updatedAt: '2027-02-24T16:30:00.000Z',
-          },
-          {
-            id: 'r-mtg-4',
-            name: 'れん',
-            comment: 'パネル見本持っていきます',
-            marks: {
-              '2027-03-13T13:00': 'ok',
-              '2027-03-13T14:00': 'ok',
-              '2027-03-13T15:00': 'maybe',
-              '2027-03-14T13:00': 'ok',
-              '2027-03-14T14:00': 'ok',
-              '2027-03-14T15:00': 'ok',
-              '2027-03-15T18:00': 'maybe',
-              '2027-03-15T19:00': 'ok',
-              '2027-03-20T14:00': 'ok',
-              '2027-03-20T15:00': 'ok',
-            },
-            updatedAt: '2027-02-25T09:10:00.000Z',
-          },
-        ],
-      },
-      'sunset-shoot': {
-        id: 'sunset-shoot',
-        title: '鴨川〜東山 撮影ロケ（時間帯調整）',
-        description: '早朝・日中・夕景のどの時間帯が集まりやすいか確認します。',
-        granularity: 'period',
-        timeConfig: {
-          startMinute: 6 * 60,
-          endMinute: 20 * 60,
-          stepMinutes: 60,
-          periods: [
-            { id: 'early', label: '早朝', start: '06:00', end: '09:00' },
-            { id: 'day', label: '日中', start: '10:00', end: '15:00' },
-            { id: 'golden', label: '夕景〜夜', start: '16:00', end: '20:00' },
-          ],
-        },
-        candidateDates: ['2027-03-20', '2027-03-21', '2027-03-27', '2027-03-28'],
-        defaultMonth: '2027-03',
-        allowMaybe: true,
-        deadline: null,
-        closed: false,
-        decidedSlot: null,
-        passcodeHash: null,
-        createdAt: '2027-02-25T10:00:00.000Z',
-        responses: [
-          {
-            id: 'r-ss-1',
-            name: 'あおい',
-            comment: '夕景狙いたいです',
-            marks: {
-              '2027-03-20@day': 'ok',
-              '2027-03-20@golden': 'ok',
-              '2027-03-21@golden': 'ok',
-              '2027-03-27@early': 'maybe',
-              '2027-03-27@golden': 'ok',
-            },
-            updatedAt: '2027-02-25T11:00:00.000Z',
-          },
-          {
-            id: 'r-ss-2',
-            name: 'はると',
-            comment: '20日の夕方なら三脚持参します',
-            marks: {
-              '2027-03-20@golden': 'ok',
-              '2027-03-21@day': 'ok',
-              '2027-03-21@golden': 'maybe',
-              '2027-03-27@day': 'ok',
-              '2027-03-27@golden': 'ok',
-            },
-            updatedAt: '2027-02-25T12:30:00.000Z',
-          },
-          {
-            id: 'r-ss-3',
-            name: 'さき',
-            comment: '早朝は少し厳しいかも',
-            marks: {
-              '2027-03-20@day': 'maybe',
-              '2027-03-20@golden': 'ok',
-              '2027-03-28@day': 'ok',
-              '2027-03-28@golden': 'ok',
-            },
-            updatedAt: '2027-02-25T15:00:00.000Z',
-          },
-        ],
-      },
-    },
+    events: {},
   };
 }
 
@@ -350,40 +79,37 @@ async function readStore(): Promise<StoreFile> {
     } catch {
       // Fall through to seed on missing/uninitialized blob
     }
-    const seed = createSeedStore();
-    await writeStore(seed);
-    return seed;
+    const empty = createEmptyStore();
+    await writeStore(empty);
+    return empty;
   }
 
   // Local filesystem store for development
   if (!fs.existsSync(STORE_PATH)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const seed = createSeedStore();
-    fs.writeFileSync(STORE_PATH, JSON.stringify(seed, null, 2), 'utf8');
-    return seed;
+    const empty = createEmptyStore();
+    fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
+    return empty;
   }
   try {
     const raw = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8')) as StoreFile;
-    if (!raw || raw.version !== STORE_VERSION) {
-      const seed = createSeedStore();
-      const merged: Record<string, StoredPollEvent> = { ...seed.events };
-      if (raw?.events) {
-        for (const [id, ev] of Object.entries(raw.events)) {
-          if (!merged[id]) merged[id] = normalizeEvent(ev);
-        }
-      }
-      const next: StoreFile = { version: STORE_VERSION, events: merged };
-      await writeStore(next);
-      return next;
+    if (!raw || !raw.events) {
+      const empty = createEmptyStore();
+      await writeStore(empty);
+      return empty;
     }
     for (const [id, ev] of Object.entries(raw.events)) {
       raw.events[id] = normalizeEvent(ev);
     }
+    if (raw.version !== STORE_VERSION) {
+      raw.version = STORE_VERSION;
+      await writeStore(raw);
+    }
     return raw;
   } catch {
-    const seed = createSeedStore();
-    fs.writeFileSync(STORE_PATH, JSON.stringify(seed, null, 2), 'utf8');
-    return seed;
+    const empty = createEmptyStore();
+    fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
+    return empty;
   }
 }
 
@@ -403,28 +129,47 @@ async function writeStore(store: StoreFile): Promise<void> {
 }
 
 function toPublicEvent(ev: StoredPollEvent): PollEvent {
-  const { passcodeHash, ...rest } = ev;
+  const { passcodeHash, creatorTokenHash: _cth, ...rest } = ev;
   return {
     ...rest,
     hasPasscode: Boolean(passcodeHash),
   };
 }
 
-export async function listEvents(): Promise<PollSummary[]> {
+function toSummary(e: StoredPollEvent): PollSummary {
+  const sorted = [...e.candidateDates].sort();
+  return {
+    id: e.id,
+    title: e.title,
+    granularity: e.granularity,
+    defaultMonth: e.defaultMonth,
+    candidateCount: sorted.length,
+    dateRangeStart: sorted[0] ?? null,
+    dateRangeEnd: sorted[sorted.length - 1] ?? null,
+    responseCount: e.responses.length,
+    closed: e.closed,
+    decidedSlot: e.decidedSlot,
+    createdAt: e.createdAt,
+  };
+}
+
+/**
+ * Privacy-scoped listing: ONLY returns summaries for event IDs explicitly known
+ * to the caller (created by them or opened via an invite URL). Never dumps all events.
+ */
+export async function listEventsByIds(ids: string[]): Promise<PollSummary[]> {
+  const cleanIds = Array.from(
+    new Set(ids.map((s) => s.trim()).filter((s) => /^[a-zA-Z0-9_-]{4,32}$/.test(s))),
+  ).slice(0, 50);
+  if (cleanIds.length === 0) return [];
+
   const store = await readStore();
-  return Object.values(store.events)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map((e) => ({
-      id: e.id,
-      title: e.title,
-      granularity: e.granularity,
-      defaultMonth: e.defaultMonth,
-      candidateCount: e.candidateDates.length,
-      responseCount: e.responses.length,
-      closed: e.closed,
-      decidedSlot: e.decidedSlot,
-      createdAt: e.createdAt,
-    }));
+  const result: PollSummary[] = [];
+  for (const id of cleanIds) {
+    const ev = store.events[id];
+    if (ev) result.push(toSummary(ev));
+  }
+  return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function getEvent(id: string): Promise<PollEvent | null> {
@@ -443,9 +188,10 @@ export async function createEvent(input: {
   allowMaybe?: boolean;
   deadline?: string | null;
   passcode?: string;
-}): Promise<PollEvent> {
+}): Promise<{ event: PollEvent; creatorToken: string }> {
   const store = await readStore();
-  const id = crypto.randomBytes(4).toString('hex');
+  const id = crypto.randomBytes(9).toString('base64url');
+  const creatorToken = crypto.randomBytes(16).toString('base64url');
   const granularity: ScheduleGranularity =
     input.granularity === 'time' || input.granularity === 'period' ? input.granularity : 'date';
 
@@ -455,7 +201,7 @@ export async function createEvent(input: {
 
   const defaultMonth = /^\d{4}-\d{2}$/.test(input.defaultMonth)
     ? input.defaultMonth
-    : sortedDates[0]?.slice(0, 7) ?? '2027-03';
+    : sortedDates[0]?.slice(0, 7) ?? new Date().toISOString().slice(0, 7);
 
   const stepRaw = input.timeConfig?.stepMinutes;
   const stepMinutes: 30 | 60 | 120 = stepRaw === 30 || stepRaw === 120 ? stepRaw : 60;
@@ -498,13 +244,14 @@ export async function createEvent(input: {
     closed: false,
     decidedSlot: null,
     passcodeHash: input.passcode && input.passcode.trim() ? hashPasscode(input.passcode) : null,
+    creatorTokenHash: hashCreatorToken(creatorToken),
     createdAt: new Date().toISOString(),
     responses: [],
   };
 
   store.events[id] = ev;
   await writeStore(store);
-  return toPublicEvent(ev);
+  return { event: toPublicEvent(ev), creatorToken };
 }
 
 function isValidMarkKey(ev: StoredPollEvent, key: string): boolean {
@@ -642,14 +389,24 @@ export async function updateEvent(
 
 export async function deleteEvent(
   eventId: string,
-  passcode?: string,
+  auth?: { passcode?: string; creatorToken?: string },
 ): Promise<{ ok: true } | { error: string; status: number }> {
   const store = await readStore();
   const ev = store.events[eventId];
   if (!ev) return { error: 'イベントが見つかりません', status: 404 };
-  if (ev.passcodeHash) {
-    if (!passcode || hashPasscode(passcode) !== ev.passcodeHash) {
-      return { error: 'パスコードが一致しません', status: 403 };
+
+  const tokenOk = Boolean(
+    ev.creatorTokenHash &&
+      auth?.creatorToken &&
+      hashCreatorToken(auth.creatorToken) === ev.creatorTokenHash,
+  );
+  const passcodeOk = Boolean(
+    ev.passcodeHash && auth?.passcode && hashPasscode(auth.passcode) === ev.passcodeHash,
+  );
+
+  if (ev.creatorTokenHash || ev.passcodeHash) {
+    if (!tokenOk && !passcodeOk) {
+      return { error: '作成者のみ削除できます', status: 403 };
     }
   }
   delete store.events[eventId];

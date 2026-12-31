@@ -57,10 +57,12 @@ export async function DELETE(request: Request): Promise<Response> {
     const id = getId(request);
     if (!id) return json({ error: 'Invalid event id' }, 400);
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    const result = await deleteEvent(
-      id,
-      typeof body.passcode === 'string' ? body.passcode : undefined,
-    );
+    const creatorTokenHeader = request.headers.get('x-creator-token') ?? undefined;
+    const result = await deleteEvent(id, {
+      passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
+      creatorToken:
+        typeof body.creatorToken === 'string' ? body.creatorToken : creatorTokenHeader,
+    });
     if ('error' in result) return json({ error: result.error }, result.status);
     return json(result, 200);
   } catch (err) {
