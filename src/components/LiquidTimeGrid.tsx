@@ -451,25 +451,17 @@ export function LiquidTimeGrid({
                   const { md, dow } = formatColHeader(iso);
                   const isToday = iso === todayIso;
                   return (
-                    <div key={iso} className="py-1 text-center">
-                      <div className="flex items-center justify-center">
+                    <div key={iso} className="relative py-1 pb-2 text-center">
+                      <div className="text-[12px] font-medium text-[#17161b] tabular-nums sm:text-[13px]">
+                        {md}
+                      </div>
+                      <div className="text-[11px] text-[#8a8d87]">{dow}</div>
+                      {isToday && (
                         <span
-                          className={
-                            isToday
-                              ? 'rounded-full bg-[#17161b] px-2 py-0.5 text-[11.5px] font-semibold text-[#fefffd] tabular-nums sm:text-[12px]'
-                              : 'text-[12px] font-medium text-[#17161b] tabular-nums sm:text-[13px]'
-                          }
-                        >
-                          {md}
-                        </span>
-                      </div>
-                      <div
-                        className={`text-[11px] ${
-                          isToday ? 'font-semibold text-[#17161b]' : 'text-[#8a8d87]'
-                        }`}
-                      >
-                        {isToday ? `${dow} · 今日` : dow}
-                      </div>
+                          aria-label="今日"
+                          className="mx-auto mt-0.5 block h-[4.5px] w-[4.5px] rounded-full bg-[#17161b]"
+                        />
+                      )}
                     </div>
                   );
                 })}

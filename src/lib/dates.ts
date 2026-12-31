@@ -516,10 +516,28 @@ export function downloadIcsFile(event: PollEvent, slotKey: string): void {
   URL.revokeObjectURL(url);
 }
 
+export function formatDeadlineJa(raw: string): string {
+  const datePart = raw.slice(0, 10);
+  const timePart = raw.length >= 16 && raw[10] === 'T' ? raw.slice(11, 16) : null;
+  return timePart ? `${formatDateJa(datePart)} ${timePart}` : formatDateJa(datePart);
+}
+
+export function formatDeadlineShortJa(raw: string): string {
+  const datePart = raw.slice(0, 10);
+  const timePart = raw.length >= 16 && raw[10] === 'T' ? raw.slice(11, 16) : null;
+  return timePart ? `${formatDateShortJa(datePart)} ${timePart}` : formatDateShortJa(datePart);
+}
+
 export function isEventClosed(event: PollEvent): boolean {
   if (event.closed) return true;
   if (!event.deadline) return false;
   const now = new Date();
+  if (event.deadline.length >= 16 && event.deadline[10] === 'T') {
+    const { year, month, day } = parseIsoDate(event.deadline);
+    const [hh, mm] = event.deadline.slice(11, 16).split(':').map(Number);
+    const limit = new Date(year, month - 1, day, hh || 0, mm || 0, 59, 999);
+    return now.getTime() > limit.getTime();
+  }
   const todayIso = toIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
   return todayIso > event.deadline;
 }

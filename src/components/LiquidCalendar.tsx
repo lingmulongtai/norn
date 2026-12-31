@@ -7,7 +7,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   buildMonthGrid,
-  formatDateShortJa,
+  formatDeadlineShortJa,
   formatMonthHeading,
   toIsoDate,
   WEEKDAYS_JA,
@@ -92,6 +92,8 @@ export function LiquidCalendar({
     const now = new Date();
     return toIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
   }, []);
+
+  const deadlineDate = deadline ? deadline.slice(0, 10) : null;
 
   const dragRef = useRef<{
     active: boolean;
@@ -259,7 +261,7 @@ export function LiquidCalendar({
       if (!cell.inCurrentMonth) return;
       e.preventDefault();
       setHoveredIndex(idx);
-      onSelectDeadline(deadline === cell.iso ? '' : cell.iso);
+      onSelectDeadline(deadlineDate === cell.iso ? '' : cell.iso);
       return;
     }
 
@@ -357,13 +359,7 @@ export function LiquidCalendar({
   };
 
   return (
-    <div
-      className={`bezel-frame select-none transition-shadow duration-200 ${
-        pickingDeadline
-          ? 'ring-1 ring-[#d42f29]/35 shadow-[0_0_0_4px_rgba(212,47,41,0.06)]'
-          : ''
-      }`}
-    >
+    <div className="bezel-frame select-none">
       <div className="bezel-card px-4 pt-4 pb-5 sm:px-7 sm:pt-6 sm:pb-7">
         <div className="mb-4 flex items-center justify-between gap-2 sm:mb-5 sm:gap-3">
           <div className="flex min-w-0 items-center gap-2">
@@ -391,16 +387,16 @@ export function LiquidCalendar({
           <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
             {pickingDeadline ? (
               <>
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[#c92a2a] tabular-nums sm:text-[13px]">
-                  <span className="h-2 w-2 rounded-full bg-[#e0342d]" />
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[#5e605c] tabular-nums sm:text-[13.5px]">
+                  <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
                   <span>
-                    {deadline ? `締切 ${formatDateShortJa(deadline)}` : '締切日をタップ'}
+                    {deadline ? `締切 ${formatDeadlineShortJa(deadline)}` : '締切日を選択'}
                   </span>
                 </span>
                 {onFinishPickingDeadline && (
                   <GlassButton
                     type="button"
-                    tint="#d42f29"
+                    tint="#17161b"
                     style={{ color: '#fefffd' }}
                     onClick={onFinishPickingDeadline}
                     className="text-[12.5px] font-medium"
@@ -467,7 +463,8 @@ export function LiquidCalendar({
             const isInspected = mode === 'heatmap' && inspectedSlot === cell.iso;
             const isDecided = decidedSlot === cell.iso;
             const isToday = cell.inCurrentMonth && cell.iso === todayIso;
-            const isDeadline = cell.inCurrentMonth && Boolean(deadline) && deadline === cell.iso;
+            const isDeadline =
+              cell.inCurrentMonth && Boolean(deadlineDate) && deadlineDate === cell.iso;
             const isDeadlineHover =
               pickingDeadline && cell.inCurrentMonth && hoveredIndex === idx && !isDeadline;
             const isRestrictedOut =
@@ -520,7 +517,7 @@ export function LiquidCalendar({
                   if (e.key === 'Enter' || e.key === ' ') {
                     if (pickingDeadline && onSelectDeadline && cell.inCurrentMonth) {
                       e.preventDefault();
-                      onSelectDeadline(deadline === cell.iso ? '' : cell.iso);
+                      onSelectDeadline(deadlineDate === cell.iso ? '' : cell.iso);
                       return;
                     }
                     if (mode !== 'heatmap') {
@@ -539,39 +536,27 @@ export function LiquidCalendar({
                   isDisabled ? 'cursor-default' : 'cursor-pointer'
                 }`}
               >
-                {/* Today indicator ring (when not overridden by deadline droplet) */}
-                {isToday && !isDeadline && (
-                  <span
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute h-[84%] aspect-square rounded-full transition-colors duration-150 ${
-                      isDark
-                        ? 'ring-1 ring-[#fefffd]/32'
-                        : 'bg-[#17161b]/[0.03] ring-[1.5px] ring-[#17161b]/24'
-                    }`}
-                  />
-                )}
-
-                {/* Hover preview droplet while in deadline-picking mode */}
+                {/* Flat matte hover preview while in deadline-picking mode */}
                 {isDeadlineHover && (
                   <span
                     aria-hidden="true"
-                    className={`pointer-events-none absolute h-[78%] aspect-square rounded-full transition-all duration-150 ${
+                    className={`pointer-events-none absolute rounded-full transition-colors duration-150 ${
                       isDark
-                        ? 'bg-[#ff5449]/32 ring-1 ring-[#ff9a92]/60'
-                        : 'bg-[#e03e36]/12 ring-1 ring-[#e03e36]/32'
+                        ? 'h-[66%] aspect-square bg-[#d6453d]/38'
+                        : 'h-[74%] aspect-square bg-[#cf3e36]/12'
                     }`}
                   />
                 )}
 
-                {/* Crimson liquid water droplet for the deadline date (floats on top of black ink if also selected!) */}
+                {/* Flat matte vermilion ink drop for the deadline date (sits cleanly inside black ink if overlapping) */}
                 {isDeadline && (
                   <span
                     key={`droplet-${cell.iso}`}
                     aria-hidden="true"
-                    className={`pointer-events-none absolute rounded-full ${
+                    className={`deadline-ink-drop pointer-events-none absolute rounded-full ${
                       isDark
-                        ? 'deadline-droplet-ink h-[78%] aspect-square'
-                        : 'deadline-droplet-paper h-[84%] aspect-square'
+                        ? 'h-[66%] aspect-square bg-[#d6453d]'
+                        : 'h-[74%] aspect-square bg-[#cf3e36]'
                     }`}
                   />
                 )}
@@ -596,17 +581,13 @@ export function LiquidCalendar({
 
                 <span
                   className={`relative z-10 text-[15px] leading-none tabular-nums transition-colors duration-150 sm:text-[17px] ${
-                    isToday || isDeadline ? 'font-semibold' : 'font-normal'
+                    isDeadline ? 'font-medium' : 'font-normal'
                   } ${textClass}`}
                 >
                   {cell.day}
                 </span>
 
-                {isDeadline ? (
-                  <span className="relative z-10 mt-0.5 text-[8.5px] leading-none font-semibold tracking-[0.02em] text-[#fefffd]/92 sm:text-[9px]">
-                    締切
-                  </span>
-                ) : info.subLabel ? (
+                {!isDeadline && info.subLabel && (
                   <span
                     className={`relative z-10 mt-0.5 text-[10px] leading-none font-medium tabular-nums transition-colors duration-150 ${
                       isDark ? 'text-[#fefffd]/75' : 'text-[#484a46]'
@@ -614,15 +595,9 @@ export function LiquidCalendar({
                   >
                     {info.subLabel}
                   </span>
-                ) : isToday ? (
-                  <span
-                    className={`relative z-10 mt-0.5 text-[8.5px] leading-none font-semibold tracking-[0.02em] sm:text-[9px] ${
-                      isDark ? 'text-[#fefffd]/72' : 'text-[#757873]'
-                    }`}
-                  >
-                    今日
-                  </span>
-                ) : busyEvents ? (
+                )}
+
+                {!isDeadline && !info.subLabel && busyEvents && (
                   <span
                     aria-hidden="true"
                     title={busyEvents.map((ev) => ev.title).join(' / ')}
@@ -630,12 +605,28 @@ export function LiquidCalendar({
                       isDark ? 'bg-[#f2b8a2]' : 'bg-[#b85d3b]'
                     }`}
                   />
-                ) : isCandidateHint ? (
+                )}
+
+                {!isDeadline && !info.subLabel && !busyEvents && isCandidateHint && (
                   <span
                     aria-hidden="true"
                     className="relative z-10 mt-1 h-1 w-1 rounded-full bg-[#17161b]/25"
                   />
-                ) : null}
+                )}
+
+                {/* Minimal single Today dot (inverts to white on black ink or red deadline drop) */}
+                {isToday && (
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute z-10 h-[4.5px] w-[4.5px] rounded-full transition-colors duration-150 ${
+                      isDeadline
+                        ? 'bottom-[9px] bg-[#fefffd] sm:bottom-[11px]'
+                        : info.subLabel
+                          ? `top-[6px] sm:top-[8px] ${isDark ? 'bg-[#fefffd]' : 'bg-[#17161b]'}`
+                          : `bottom-[7px] sm:bottom-[9px] ${isDark ? 'bg-[#fefffd]' : 'bg-[#17161b]'}`
+                    }`}
+                  />
+                )}
               </button>
             );
           })}

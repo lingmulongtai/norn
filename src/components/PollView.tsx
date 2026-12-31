@@ -29,6 +29,7 @@ import {
   buildGoogleCalendarUrl,
   computeSlotAggregates,
   downloadIcsFile,
+  formatDeadlineShortJa,
   formatSlotKeyJa,
   getTopCandidateBlocks,
   isEventClosed,
@@ -744,7 +745,10 @@ export function PollView({
               {event.deadline && (
                 <>
                   <span>·</span>
-                  <span>締切 {event.deadline}</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#cf3e36]" />
+                    <span>締切 {formatDeadlineShortJa(event.deadline)}</span>
+                  </span>
                 </>
               )}
             </div>

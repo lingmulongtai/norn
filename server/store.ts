@@ -32,6 +32,8 @@ function useVercelBlob(): boolean {
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 }
 
+const DEADLINE_RE = /^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d)?$/;
+
 function hashSecret(namespace: string, secret: string): string {
   return crypto.createHash('sha256').update(`norn-${namespace}:${secret.trim()}`).digest('hex');
 }
@@ -240,7 +242,7 @@ export async function createEvent(input: {
     defaultMonth,
     allowMaybe: input.allowMaybe !== false,
     deadline:
-      input.deadline && /^\d{4}-\d{2}-\d{2}$/.test(input.deadline) ? input.deadline : null,
+      input.deadline && DEADLINE_RE.test(input.deadline) ? input.deadline : null,
     closed: false,
     decidedSlot: null,
     passcodeHash: input.passcode && input.passcode.trim() ? hashPasscode(input.passcode) : null,
@@ -372,7 +374,7 @@ export async function updateEvent(
   }
   if (input.deadline !== undefined) {
     ev.deadline =
-      input.deadline && /^\d{4}-\d{2}-\d{2}$/.test(input.deadline) ? input.deadline : null;
+      input.deadline && DEADLINE_RE.test(input.deadline) ? input.deadline : null;
   }
   if (typeof input.closed === 'boolean') {
     ev.closed = input.closed;

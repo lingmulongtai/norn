@@ -21,8 +21,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createEventApi } from '../lib/api';
 import {
   buildTimeRows,
-  formatDateJa,
   formatDateShortJa,
+  formatDeadlineJa,
+  formatDeadlineShortJa,
   getMonthDates,
   getMonthWeekends,
   minutesToHHMM,
@@ -51,6 +52,7 @@ interface CreateEventViewProps {
 
 const HOUR_STRINGS = Array.from({ length: 25 }, (_, i) => minutesToHHMM(i * 60));
 const HALF_HOUR_STRINGS = Array.from({ length: 49 }, (_, i) => minutesToHHMM(i * 30));
+const DEADLINE_TIME_STRINGS = [...HALF_HOUR_STRINGS.slice(0, 48), '23:59'];
 
 function hhmmToMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
@@ -127,11 +129,14 @@ export function CreateEventView({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [advancedSettledOpen, setAdvancedSettledOpen] = useState(false);
   const [allowMaybe, setAllowMaybe] = useState(() => initialTemplate?.allowMaybe ?? true);
-  const [deadline, setDeadline] = useState('');
+  const [deadlineDate, setDeadlineDate] = useState('');
+  const [deadlineTime, setDeadlineTime] = useState('23:59');
   const [pickingDeadline, setPickingDeadline] = useState(false);
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const deadlineValue = deadlineDate ? `${deadlineDate}T${deadlineTime}` : '';
 
   useEffect(() => {
     if (!advancedOpen) {
@@ -150,10 +155,10 @@ export function CreateEventView({
 
   const advancedSummary = useMemo(() => {
     const parts: string[] = [allowMaybe ? '△許可' : '△不可'];
-    if (deadline) parts.push(`締切 ${formatDateShortJa(deadline)}`);
+    if (deadlineValue) parts.push(`締切 ${formatDeadlineShortJa(deadlineValue)}`);
     if (passcode.trim()) parts.push('パスコード有');
     return parts.join(' · ');
-  }, [allowMaybe, deadline, passcode]);
+  }, [allowMaybe, deadlineValue, passcode]);
 
   // Re-sync if a new copy template arrives while already on /new
   useEffect(() => {
@@ -201,7 +206,7 @@ export function CreateEventView({
       const next = !prev;
       if (next) {
         if (leftTab !== 'dates') setLeftTab('dates');
-        if (deadline) setMonth(deadline.slice(0, 7));
+        if (deadlineDate) setMonth(deadlineDate.slice(0, 7));
         // On narrow screens where calendar sits above the form, scroll calendar gently into view
         if (window.innerWidth < 1024) {
           calendarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -211,8 +216,8 @@ export function CreateEventView({
     });
   };
 
-  const handleSelectDeadline = (iso: string) => {
-    setDeadline(iso);
+  const handleSelectDeadlineDate = (iso: string) => {
+    setDeadlineDate(iso);
     if (iso) {
       setMonth(iso.slice(0, 7));
     }
@@ -295,7 +300,7 @@ export function CreateEventView({
         candidateDates: selectedDates,
         defaultMonth: selectedDates[0]?.slice(0, 7) ?? month,
         allowMaybe,
-        deadline: deadline || null,
+        deadline: deadlineValue || null,
         passcode: passcode.trim() || undefined,
       });
       onClearTemplate?.();
@@ -315,9 +320,9 @@ export function CreateEventView({
         <section ref={calendarSectionRef} className="w-full flex-1 lg:max-w-[616px]">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-1">
             {pickingDeadline ? (
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#c92a2a]">
-                <span className="h-2 w-2 rounded-full bg-[#e0342d]" />
-                <span>回答締切日を選ぶモード（タップで赤い水滴を配置・候補日は変更されません）</span>
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
+                <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
+                <span>締切日をタップして指定（候補日はそのまま保持されます）</span>
               </span>
             ) : granularity === 'date' ? (
               <span className="text-[13px] font-medium text-[#5e605c]">
@@ -363,9 +368,9 @@ export function CreateEventView({
               onMonthChange={setMonth}
               marks={candidateMarks}
               onChangeMarks={setCandidateMarks}
-              deadline={deadline || null}
+              deadline={deadlineValue || null}
               pickingDeadline={pickingDeadline}
-              onSelectDeadline={handleSelectDeadline}
+              onSelectDeadline={handleSelectDeadlineDate}
               onFinishPickingDeadline={() => setPickingDeadline(false)}
               statusText={
                 selectedDates.length === 0
@@ -724,7 +729,7 @@ export function CreateEventView({
                       />
                     </div>
 
-                    {/* Row 2: Main-calendar Deadline Picker Trigger */}
+                    {/* Row 2: Main-calendar Deadline Date + Liquid Glass Deadline Time */}
                     <div
                       className={`px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         advancedOpen
@@ -735,31 +740,31 @@ export function CreateEventView({
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-[13.5px] font-medium text-[#17161b]">
-                            回答締切日
+                            回答締切日時
                           </div>
                           <div
                             className={`mt-0.5 text-[11.5px] tabular-nums ${
                               pickingDeadline
-                                ? 'font-medium text-[#c92a2a]'
-                                : deadline
+                                ? 'font-medium text-[#17161b]'
+                                : deadlineValue
                                   ? 'font-medium text-[#5e605c]'
                                   : 'text-[#8a8d87]'
                             }`}
                           >
                             {pickingDeadline
-                              ? 'カレンダーで締切日をタップしてください'
-                              : deadline
-                                ? `${formatDateJa(deadline)} まで`
+                              ? 'カレンダーで日付をタップ'
+                              : deadlineValue
+                                ? `${formatDeadlineJa(deadlineValue)} まで`
                                 : '未設定（いつでも回答可）'}
                           </div>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {deadline && (
+                          {deadlineDate && (
                             <button
                               type="button"
                               aria-label="締切日を解除"
-                              onClick={() => setDeadline('')}
+                              onClick={() => setDeadlineDate('')}
                               className="flex h-7 w-7 items-center justify-center rounded-full bg-black/[0.045] text-[#8a8d87] transition-colors hover:bg-black/[0.09] hover:text-[#17161b]"
                             >
                               <X className="h-3.5 w-3.5" strokeWidth={2} />
@@ -769,7 +774,7 @@ export function CreateEventView({
                             type="button"
                             aria-pressed={pickingDeadline}
                             aria-label="カレンダーで回答締切日を選ぶ"
-                            tint={pickingDeadline ? '#d42f29' : undefined}
+                            tint={pickingDeadline ? '#17161b' : undefined}
                             style={
                               {
                                 ...(pickingDeadline ? { color: '#fefffd' } : {}),
@@ -781,12 +786,15 @@ export function CreateEventView({
                             className="text-[12px] font-medium"
                           >
                             {pickingDeadline ? (
-                              <span>選択完了</span>
-                            ) : deadline ? (
                               <>
-                                <span className="h-2 w-2 rounded-full bg-[#e0342d]" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#e0524a]" />
+                                <span>選択完了</span>
+                              </>
+                            ) : deadlineDate ? (
+                              <>
+                                <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
                                 <span className="tabular-nums">
-                                  {formatDateShortJa(deadline)}
+                                  {formatDateShortJa(deadlineDate)}
                                 </span>
                               </>
                             ) : (
@@ -799,6 +807,23 @@ export function CreateEventView({
                         </div>
                       </div>
 
+                      {/* Deadline Time row (OS-independent Liquid Glass picker) once a date is chosen */}
+                      {deadlineDate && (
+                        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-[12px] bg-[#f4f5f2] px-3 py-1.5">
+                          <span className="text-[12px] font-medium text-[#5e605c]">
+                            締切時刻
+                          </span>
+                          <GlassTimePicker
+                            compact
+                            align="end"
+                            ariaLabel="回答締切時刻"
+                            value={deadlineTime}
+                            options={DEADLINE_TIME_STRINGS}
+                            onChange={setDeadlineTime}
+                          />
+                        </div>
+                      )}
+
                       {/* Subtle 1-tap shortcuts smoothly revealed while picking deadline */}
                       <div
                         className={`accordion-grid ${
@@ -808,15 +833,15 @@ export function CreateEventView({
                         <div className="overflow-hidden">
                           <div className="flex flex-wrap items-center gap-1.5 pt-2.5">
                             {deadlinePresets.map((preset) => {
-                              const active = deadline === preset.iso;
+                              const active = deadlineDate === preset.iso;
                               return (
                                 <button
                                   key={preset.label}
                                   type="button"
-                                  onClick={() => handleSelectDeadline(preset.iso)}
+                                  onClick={() => handleSelectDeadlineDate(preset.iso)}
                                   className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 ${
                                     active
-                                      ? 'bg-[#d42f29] text-[#fefffd] shadow-[0_1px_4px_rgba(212,47,41,0.28)]'
+                                      ? 'bg-[#cf3e36] text-[#fefffd]'
                                       : 'bg-[#f4f5f2] text-[#5e605c] hover:bg-[#ebedea] hover:text-[#17161b]'
                                   }`}
                                 >
