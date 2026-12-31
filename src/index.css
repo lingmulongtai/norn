@@ -111,6 +111,31 @@
   box-shadow: 0 1px 3px rgba(23, 22, 27, 0.03);
 }
 
+/* Smooth Apple-spring height & opacity disclosure accordion */
+.accordion-grid {
+  display: grid;
+  transition:
+    grid-template-rows 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.accordion-closed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.accordion-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .accordion-grid {
+    transition: none;
+  }
+}
+
 /* Pre-first-frame fallback until @glass-hq/liquid-glass glassDrawn() resolves */
 :root:not([data-lg-ready="1"]) [data-lg-button][style*="254, 255, 253"],
 :root:not([data-lg-ready="1"]) [data-lg-button][style*="#fefffd"] {

@@ -1,3 +1,4 @@
+import { refreshGlass } from '@glass-hq/liquid-glass';
 import {
   GlassButton,
   GlassGroup,
@@ -5,7 +6,16 @@ import {
   GlassSegmentedItem,
   GlassSwitch,
 } from '@glass-hq/liquid-glass/react';
-import { ChevronDown, Minus, Plus, X } from 'lucide-react';
+import {
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Lock,
+  Minus,
+  Plus,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createEventApi } from '../lib/api';
 import {
@@ -24,6 +34,7 @@ import {
   type ScheduleGranularity,
   type TimeConfig,
 } from '../types';
+import { AppleDeadlinePicker } from './AppleDeadlinePicker';
 import { GlassTimePicker } from './GlassTimePicker';
 import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
@@ -98,10 +109,25 @@ export function CreateEventView({
 
   // Advanced options
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedSettledOpen, setAdvancedSettledOpen] = useState(false);
   const [allowMaybe, setAllowMaybe] = useState(() => initialTemplate?.allowMaybe ?? true);
   const [deadline, setDeadline] = useState('');
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!advancedOpen) {
+      setAdvancedSettledOpen(false);
+    }
+  }, [advancedOpen]);
+
+  const advancedSummary = useMemo(() => {
+    const parts: string[] = [allowMaybe ? '△許可' : '△不可'];
+    if (deadline) parts.push(`締切 ${formatDateShortJa(deadline)}`);
+    if (passcode.trim()) parts.push('パスコード有');
+    return parts.join(' · ');
+  }, [allowMaybe, deadline, passcode]);
 
   // Re-sync if a new copy template arrives while already on /new
   useEffect(() => {
@@ -556,71 +582,146 @@ export function CreateEventView({
               />
             </div>
 
-            {/* Collapsible Apple Inset Grouped advanced options */}
-            <div className="border-t border-[var(--hairline)] pt-3">
+            {/* Unified Apple Inset Grouped Disclosure Card with Spring Accordion */}
+            <div className="apple-group-card">
               <button
                 type="button"
                 onClick={() => setAdvancedOpen((v) => !v)}
                 aria-expanded={advancedOpen}
-                className="focus-ring flex w-full items-center justify-between rounded-lg py-1 text-[13px] font-medium text-[#5e605c] hover:text-[#17161b]"
+                className={`focus-ring flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.018] ${
+                  advancedOpen ? 'rounded-t-[20px]' : 'rounded-[20px]'
+                }`}
               >
-                <span>詳細オプション（△許可・締切・パスコード）</span>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <SlidersHorizontal
+                    className="h-4 w-4 shrink-0 text-[#5e605c]"
+                    strokeWidth={1.75}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium text-[#17161b]">
+                      詳細オプション
+                    </div>
+                    <div className="mt-0.5 truncate text-[11.5px] text-[#8a8d87] tabular-nums">
+                      {advancedSummary}
+                    </div>
+                  </div>
+                </div>
                 <ChevronDown
-                  className={`h-4 w-4 transition-transform duration-150 ${
-                    advancedOpen ? 'rotate-180' : ''
+                  className={`h-4 w-4 shrink-0 text-[#8a8d87] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    advancedOpen ? 'rotate-180 text-[#17161b]' : ''
                   }`}
                   strokeWidth={1.75}
                 />
               </button>
 
-              {advancedOpen && (
-                <div className="apple-group-card mt-3 divide-y divide-black/[0.06]">
-                  <div className="flex items-center justify-between gap-3 px-4 py-3">
-                    <span className="text-[13px] text-[#17161b]">
-                      「△ 調整可」の回答を許可
-                    </span>
-                    <GlassSwitch
-                      checked={allowMaybe}
-                      onCheckedChange={setAllowMaybe}
-                      aria-label="調整可の回答を許可する"
-                    />
-                  </div>
-
-                  <div className="px-4 py-3">
-                    <label
-                      htmlFor="new-deadline"
-                      className="mb-1.5 block text-[12px] font-medium text-[#5e605c]"
+              <div
+                className={`accordion-grid ${
+                  advancedOpen ? 'accordion-open' : 'accordion-closed'
+                }`}
+                onTransitionEnd={(e) => {
+                  if (e.propertyName === 'grid-template-rows') {
+                    if (advancedOpen) setAdvancedSettledOpen(true);
+                    refreshGlass();
+                  }
+                }}
+              >
+                <div className={advancedSettledOpen ? 'overflow-visible' : 'overflow-hidden'}>
+                  <div className="divide-y divide-black/[0.06] border-t border-black/[0.06]">
+                    {/* Row 1: Allow Maybe */}
+                    <div
+                      className={`flex items-center justify-between gap-3 px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        advancedOpen
+                          ? 'translate-y-0 opacity-100 delay-[20ms]'
+                          : '-translate-y-1.5 opacity-0 delay-0'
+                      }`}
                     >
-                      回答締切日（任意）
-                    </label>
-                    <input
-                      id="new-deadline"
-                      type="date"
-                      value={deadline}
-                      onChange={(e) => setDeadline(e.target.value)}
-                      className="apple-input w-full px-3 py-2 text-[13px] text-[#17161b] tabular-nums"
-                    />
-                  </div>
+                      <div>
+                        <div className="text-[13.5px] font-medium text-[#17161b]">
+                          「△ 調整可」を許可
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                          迷っている日程も回答できるようにする
+                        </div>
+                      </div>
+                      <GlassSwitch
+                        checked={allowMaybe}
+                        onCheckedChange={setAllowMaybe}
+                        aria-label="調整可の回答を許可する"
+                      />
+                    </div>
 
-                  <div className="px-4 py-3">
-                    <label
-                      htmlFor="new-passcode"
-                      className="mb-1.5 block text-[12px] font-medium text-[#5e605c]"
+                    {/* Row 2: Custom OS-independent Apple Deadline Date Picker */}
+                    <div
+                      className={`transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        advancedOpen
+                          ? 'translate-y-0 opacity-100 delay-[60ms]'
+                          : '-translate-y-1.5 opacity-0 delay-0'
+                      }`}
                     >
-                      幹事パスコード（任意・締切や決定の保護）
-                    </label>
-                    <input
-                      id="new-passcode"
-                      type="password"
-                      maxLength={32}
-                      value={passcode}
-                      onChange={(e) => setPasscode(e.target.value)}
-                      placeholder="未設定なら誰でも決定・締切可能"
-                      className="apple-input w-full px-3 py-2 text-[13px] text-[#17161b] placeholder:text-[#8a8d87]"
-                    />
+                      <AppleDeadlinePicker
+                        value={deadline}
+                        onChange={setDeadline}
+                        candidateDates={selectedDates}
+                        defaultMonth={selectedDates[0]?.slice(0, 7) ?? month}
+                      />
+                    </div>
+
+                    {/* Row 3: Inline Apple Passcode Row */}
+                    <div
+                      className={`px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        advancedOpen
+                          ? 'translate-y-0 opacity-100 delay-[100ms]'
+                          : '-translate-y-1.5 opacity-0 delay-0'
+                      }`}
+                    >
+                      <label htmlFor="new-passcode" className="block">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[13.5px] font-medium text-[#17161b]">
+                            幹事パスコード
+                          </span>
+                          <span className="text-[11.5px] font-normal text-[#8a8d87]">
+                            任意
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                          締切や日程決定を幹事だけに制限
+                        </div>
+                      </label>
+                      <div className="mt-2.5 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2 transition-all focus-within:bg-[#fefffd] focus-within:shadow-[0_0_0_2px_rgba(23,22,27,0.12),inset_0_0_0_1px_rgba(23,22,27,0.22)]">
+                        <Lock
+                          className="h-3.5 w-3.5 shrink-0 text-[#8a8d87]"
+                          strokeWidth={1.75}
+                        />
+                        <input
+                          id="new-passcode"
+                          type={showPasscode ? 'text' : 'password'}
+                          maxLength={32}
+                          value={passcode}
+                          onChange={(e) => setPasscode(e.target.value)}
+                          placeholder="未設定なら誰でも決定・締切可能"
+                          className="min-w-0 flex-1 bg-transparent text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
+                        />
+                        {passcode.length > 0 && (
+                          <button
+                            type="button"
+                            aria-label={
+                              showPasscode ? 'パスコードを隠す' : 'パスコードを表示'
+                            }
+                            onClick={() => setShowPasscode((v) => !v)}
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-black/[0.06] hover:text-[#17161b]"
+                          >
+                            {showPasscode ? (
+                              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              )}
+              </div>
             </div>
 
             <div className="pt-1">
