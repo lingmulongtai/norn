@@ -1,3 +1,4 @@
+import { refreshGlass } from '@glass-hq/liquid-glass';
 import {
   GlassButton,
   GlassSegmented,
@@ -15,7 +16,7 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   buildSampleCalendarEvents,
   fetchGoogleCalendarEvents,
@@ -61,7 +62,14 @@ export function CalendarImportPanel({
   onToast,
 }: CalendarImportPanelProps) {
   const [open, setOpen] = useState(false);
+  const [settledOpen, setSettledOpen] = useState(false);
   const [tab, setTab] = useState<SourceTab>('ical');
+
+  useEffect(() => {
+    if (!open) {
+      setSettledOpen(false);
+    }
+  }, [open]);
   const [icalUrl, setIcalUrl] = useState<string>(() => getSavedIcalUrl());
   const [googleClientId, setGoogleClientId] = useState<string>(() => getGoogleClientId());
   const [showOauthConfig, setShowOauthConfig] = useState(false);
@@ -140,13 +148,15 @@ export function CalendarImportPanel({
   };
 
   return (
-    <div className="mb-5 rounded-2xl border border-[var(--hairline)] bg-[#fefffd]">
+    <div className="apple-group-card mb-5">
       {/* Compact Header Toggle */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="focus-ring flex w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left transition-colors hover:bg-[#f6f8f5]"
+        className={`focus-ring flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-black/[0.018] ${
+          open ? 'rounded-t-[20px]' : 'rounded-[20px]'
+        }`}
       >
         <div className="flex min-w-0 items-center gap-2">
           <Calendar className="h-4 w-4 shrink-0 text-[#5e605c]" strokeWidth={1.75} />
@@ -166,16 +176,29 @@ export function CalendarImportPanel({
             <span className="h-2 w-2 rounded-full bg-[#b85d3b]" aria-hidden="true" />
           )}
           <ChevronDown
-            className={`h-4 w-4 text-[#8a8d87] transition-transform duration-150 ${
-              open ? 'rotate-180' : ''
+            className={`h-4 w-4 text-[#8a8d87] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              open ? 'rotate-180 text-[#17161b]' : ''
             }`}
             strokeWidth={1.75}
           />
         </div>
       </button>
 
-      {open && (
-        <div className="border-t border-[var(--hairline)] px-3.5 pt-3 pb-3.5">
+      <div
+        className={`accordion-grid ${open ? 'accordion-open' : 'accordion-closed'}`}
+        onTransitionEnd={(e) => {
+          if (e.propertyName === 'grid-template-rows') {
+            if (open) setSettledOpen(true);
+            refreshGlass();
+          }
+        }}
+      >
+        <div className={settledOpen ? 'overflow-visible' : 'overflow-hidden'}>
+          <div
+            className={`border-t border-[var(--hairline)] px-3.5 pt-3 pb-3.5 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              open ? 'translate-y-0 opacity-100' : '-translate-y-1.5 opacity-0'
+            }`}
+          >
           {/* Native @glass-hq/liquid-glass Segmented Tabs */}
           <div className="mb-3">
             <GlassSegmented
@@ -437,8 +460,9 @@ export function CalendarImportPanel({
           <p className="mt-2.5 text-[11px] leading-snug text-[#8a8d87]">
             読み込んだ予定はこのブラウザ内だけで重ね表示され、他のメンバーには送信されません。
           </p>
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }
