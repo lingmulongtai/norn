@@ -1,3 +1,4 @@
+import { glassDrawn } from '@glass-hq/liquid-glass';
 import {
   GlassButton,
   GlassProgressiveBlur,
@@ -6,14 +7,24 @@ import {
 } from '@glass-hq/liquid-glass/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CreateEventView } from './components/CreateEventView';
+import { MyEventsView, type MyEventItem } from './components/MyEventsView';
 import { NornMark } from './components/NornMark';
 import { PollView } from './components/PollView';
 import { TopBar } from './components/TopBar';
-import { fetchEvent, fetchEvents } from './lib/api';
-import type { PollEvent, PollSummary } from './types';
+import { deleteEventApi, fetchEvent, fetchEventsByIds } from './lib/api';
+import {
+  getVisibleTrackedEvents,
+  hideTrackedEvent,
+  pruneMissingTrackedEvents,
+  removeTrackedEvent,
+  trackCreatedEvent,
+  trackVisitedEvent,
+} from './lib/localHistory';
+import type { PollEvent } from './types';
 
 type RouteState =
   | { kind: 'home' }
+  | { kind: 'new' }
   | { kind: 'poll'; id: string; view: 'answer' | 'results'; created?: boolean };
 
 function parseLocation(): RouteState {
@@ -21,6 +32,9 @@ function parseLocation(): RouteState {
   const params = new URLSearchParams(window.location.search);
   const view: 'answer' | 'results' = params.get('view') === 'results' ? 'results' : 'answer';
 
+  if (path === '/new' || path === '/new/') {
+    return { kind: 'new' };
+  }
   const match = path.match(/^\/e\/([a-zA-Z0-9_-]+)/);
   if (match) {
     return {
@@ -35,7 +49,9 @@ function parseLocation(): RouteState {
 
 export function App() {
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
-  const [events, setEvents] = useState<PollSummary[]>([]);
+  const [myItems, setMyItems] = useState<MyEventItem[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [copyTemplate, setCopyTemplate] = useState<PollEvent | null>(null);
   const [currentEvent, setCurrentEvent] = useState<PollEvent | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +67,9 @@ export function App() {
 
   const navigate = useCallback((next: RouteState, replace = false) => {
     let url = '/';
-    if (next.kind === 'poll') {
+    if (next.kind === 'new') {
+      url = '/new';
+    } else if (next.kind === 'poll') {
       const qs = new URLSearchParams();
       if (next.view === 'results') qs.set('view', 'results');
       if (next.created) qs.set('created', '1');
@@ -72,13 +90,46 @@ export function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const refreshList = useCallback(async () => {
+  useEffect(() => {
+    let active = true;
+    void glassDrawn().then(() => {
+      if (active) document.documentElement.dataset.lgReady = '1';
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const refreshMyEvents = useCallback(async () => {
+    const tracked = getVisibleTrackedEvents();
+    if (tracked.length === 0) {
+      setMyItems([]);
+      setListLoading(false);
+      return [];
+    }
     try {
-      const list = await fetchEvents();
-      setEvents(list);
-      return list;
+      const ids = tracked.map((t) => t.id);
+      const summaries = await fetchEventsByIds(ids);
+      const summaryMap = new Map(summaries.map((s) => [s.id, s]));
+      pruneMissingTrackedEvents(ids, new Set(summaryMap.keys()));
+
+      const ordered: MyEventItem[] = [];
+      for (const entry of tracked) {
+        const summary = summaryMap.get(entry.id);
+        if (summary) {
+          ordered.push({
+            summary,
+            role: entry.role,
+            creatorToken: entry.creatorToken,
+          });
+        }
+      }
+      setMyItems(ordered);
+      return ordered;
     } catch {
       return [];
+    } finally {
+      setListLoading(false);
     }
   }, []);
 
@@ -86,13 +137,19 @@ export function App() {
     let cancelled = false;
 
     const load = async () => {
-      await refreshList();
-      if (cancelled) return;
-
       if (route.kind === 'home') {
         document.title = 'norn — スケジューリング・日程調整アプリ';
         setLoading(false);
         setError(null);
+        await refreshMyEvents();
+        return;
+      }
+
+      if (route.kind === 'new') {
+        document.title = '新規作成 — norn スケジューリングアプリ';
+        setLoading(false);
+        setError(null);
+        await refreshMyEvents();
         return;
       }
 
@@ -101,16 +158,20 @@ export function App() {
       try {
         const ev = await fetchEvent(route.id);
         if (!cancelled) {
+          // Record this invited/visited event in this browser's private My Events list
+          trackVisitedEvent(ev.id);
           setCurrentEvent(ev);
           document.title =
             route.view === 'results'
               ? `${ev.title}（結果） — norn 日程調整`
               : `${ev.title} — norn 日程調整`;
+          void refreshMyEvents();
         }
       } catch (err) {
         if (!cancelled) {
           setCurrentEvent(null);
           setError(err instanceof Error ? err.message : 'イベントを読み込めませんでした');
+          void refreshMyEvents();
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -121,7 +182,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [route.kind, route.kind === 'poll' ? route.id : '', refreshList]);
+  }, [route.kind, route.kind === 'poll' ? route.id : '', refreshMyEvents]);
 
   useEffect(() => {
     if (route.kind === 'poll' && currentEvent) {
@@ -152,17 +213,62 @@ export function App() {
     }
   };
 
+  const handleCopyEventUrl = async (id: string) => {
+    const shareUrl = `${window.location.origin}/e/${id}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('招待URLをコピーしました');
+    } catch {
+      showToast('URLのコピーに失敗しました');
+    }
+  };
+
+  const handleCopyTemplate = async (id: string) => {
+    try {
+      const ev = await fetchEvent(id);
+      setCopyTemplate(ev);
+      navigate({ kind: 'new' });
+      showToast(`「${ev.title}」の設定をコピーしました`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'コピーに失敗しました');
+    }
+  };
+
+  const handleHideEvent = (id: string) => {
+    hideTrackedEvent(id);
+    setMyItems((prev) => prev.filter((item) => item.summary.id !== id));
+    showToast('マイイベントから非表示にしました');
+  };
+
+  const handleDeleteEvent = async (id: string, creatorToken?: string) => {
+    try {
+      await deleteEventApi(id, { creatorToken });
+      removeTrackedEvent(id);
+      setMyItems((prev) => prev.filter((item) => item.summary.id !== id));
+      showToast('イベントを削除しました');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '削除に失敗しました');
+    }
+  };
+
   return (
     <GlassProvider appearance="light" backdrop="#f9fbf8">
       <div className="flex min-h-screen flex-col bg-[#f9fbf8] text-[#17161b]">
-        {/* Progressive edge blur beneath floating Liquid Glass TopBar */}
-        <GlassProgressiveBlur page top={88} max={18} />
+        {/* Progressive edge blur beneath floating TopBar */}
+        <GlassProgressiveBlur page top={92} max={18} />
 
         <TopBar
           route={route.kind}
           currentEventId={route.kind === 'poll' ? route.id : undefined}
-          events={events}
-          onGoHome={() => navigate({ kind: 'home' })}
+          items={myItems}
+          onGoHome={() => {
+            setCopyTemplate(null);
+            navigate({ kind: 'home' });
+          }}
+          onCreateNew={() => {
+            setCopyTemplate(null);
+            navigate({ kind: 'new' });
+          }}
           onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
           onCopyUrl={(kind) => void handleCopyUrl(kind)}
           copiedKind={copiedKind}
@@ -170,14 +276,29 @@ export function App() {
 
         <div className="flex-1">
           {route.kind === 'home' ? (
-            <CreateEventView
-              events={events}
-              onCreated={(ev) => {
-                setCurrentEvent(ev);
-                void refreshList();
-                navigate({ kind: 'poll', id: ev.id, view: 'answer', created: true });
+            <MyEventsView
+              items={myItems}
+              loading={listLoading}
+              onCreateNew={() => {
+                setCopyTemplate(null);
+                navigate({ kind: 'new' });
               }}
               onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
+              onCopyTemplate={(id) => void handleCopyTemplate(id)}
+              onHideEvent={handleHideEvent}
+              onDeleteEvent={handleDeleteEvent}
+              onCopyUrl={(id) => void handleCopyEventUrl(id)}
+            />
+          ) : route.kind === 'new' ? (
+            <CreateEventView
+              initialTemplate={copyTemplate}
+              onClearTemplate={() => setCopyTemplate(null)}
+              onCreated={(ev, creatorToken) => {
+                trackCreatedEvent(ev.id, creatorToken);
+                setCurrentEvent(ev);
+                void refreshMyEvents();
+                navigate({ kind: 'poll', id: ev.id, view: 'answer', created: true });
+              }}
               onToast={showToast}
             />
           ) : loading && !currentEvent ? (
@@ -192,7 +313,7 @@ export function App() {
               <GlassButton
                 tint="#17161b"
                 style={{ color: '#fefffd' }}
-                onClick={() => navigate({ kind: 'home' })}
+                onClick={() => navigate({ kind: 'new' })}
               >
                 新しく日程調整を作る
               </GlassButton>
@@ -210,7 +331,7 @@ export function App() {
               }
               onEventUpdated={(updated) => {
                 setCurrentEvent(updated);
-                void refreshList();
+                void refreshMyEvents();
               }}
               onCopyUrl={(kind) => void handleCopyUrl(kind)}
               onToast={showToast}
