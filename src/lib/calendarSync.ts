@@ -113,6 +113,15 @@ function loadGisScript(): Promise<void> {
   });
 }
 
+interface GoogleCalendarListEntry {
+  id?: string;
+  summary?: string;
+  primary?: boolean;
+  selected?: boolean;
+  hidden?: boolean;
+  deleted?: boolean;
+}
+
 interface GoogleCalendarItem {
   id?: string;
   summary?: string;
@@ -120,6 +129,13 @@ interface GoogleCalendarItem {
   transparency?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
+}
+
+function isHolidayOrContactCalendar(calId: string): boolean {
+  return (
+    calId.includes('#holiday@group.v.calendar.google.com') ||
+    calId.includes('#contacts@group.v.calendar.google.com')
+  );
 }
 
 export async function fetchGoogleCalendarEvents(
@@ -168,6 +184,39 @@ export async function fetchGoogleCalendarEvents(
     tokenClient.requestAccessToken({ prompt: '' });
   });
 
+  const headers = { Authorization: `Bearer ${token}` };
+
+  // Fetch user's visible calendars via calendarList (so sub-calendars like classes & clubs are included)
+  let targetCalendars: { id: string; label: string }[] = [
+    { id: 'primary', label: 'Googleカレンダー' },
+  ];
+  try {
+    const listRes = await fetch(
+      'https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=freeBusyReader&showHidden=false',
+      { headers },
+    );
+    if (listRes.ok) {
+      const listData = (await listRes.json()) as { items?: GoogleCalendarListEntry[] };
+      const picked = (listData.items ?? [])
+        .filter(
+          (c) =>
+            c.id &&
+            !c.deleted &&
+            !c.hidden &&
+            (c.primary || c.selected !== false) &&
+            !isHolidayOrContactCalendar(c.id),
+        )
+        .slice(0, 10)
+        .map((c) => ({
+          id: c.id!,
+          label: c.primary ? 'Googleカレンダー' : c.summary || 'Googleカレンダー',
+        }));
+      if (picked.length > 0) targetCalendars = picked;
+    }
+  } catch {
+    // Fall back to primary calendar if calendarList fails
+  }
+
   const params = new URLSearchParams({
     singleEvents: 'true',
     orderBy: 'startTime',
@@ -176,48 +225,65 @@ export async function fetchGoogleCalendarEvents(
     maxResults: '250',
   });
 
-  const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
-    {
-      headers: { Authorization: `Bearer ${token}` },
-    },
-  );
-  if (!res.ok) {
-    throw new Error(`Googleカレンダー取得エラー (${res.status})`);
-  }
-  const data = (await res.json()) as { items?: GoogleCalendarItem[] };
-  const out: ExternalCalendarEvent[] = [];
-
-  for (const item of data.items ?? []) {
-    if (item.status === 'cancelled' || item.transparency === 'transparent') continue;
-    if (item.start?.date) {
-      const s = parseIsoDate(item.start.date);
-      const startMs = new Date(s.year, s.month - 1, s.day, 0, 0, 0).getTime();
-      const e = item.end?.date ? parseIsoDate(item.end.date) : null;
-      const endMs = e
-        ? new Date(e.year, e.month - 1, e.day, 0, 0, 0).getTime()
-        : startMs + 24 * 60 * 60 * 1000;
-      out.push({
-        id: item.id ?? `g-${out.length}`,
-        title: item.summary || '予定あり',
-        startMs,
-        endMs: Math.max(startMs + 24 * 60 * 60 * 1000, endMs),
-        allDay: true,
-        source: 'Googleカレンダー',
-      });
-    } else if (item.start?.dateTime && item.end?.dateTime) {
-      const startMs = new Date(item.start.dateTime).getTime();
-      const endMs = new Date(item.end.dateTime).getTime();
-      if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
-        out.push({
-          id: item.id ?? `g-${out.length}`,
-          title: item.summary || '予定あり',
-          startMs,
-          endMs: Math.max(startMs + 15 * 60 * 1000, endMs),
-          allDay: false,
-          source: 'Googleカレンダー',
-        });
+  const fetchedLists = await Promise.all(
+    targetCalendars.map(async (cal) => {
+      const res = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal.id)}/events?${params.toString()}`,
+        { headers },
+      );
+      if (!res.ok) {
+        if (cal.id === 'primary') {
+          throw new Error(`Googleカレンダー取得エラー (${res.status})`);
+        }
+        return [] as ExternalCalendarEvent[];
       }
+      const data = (await res.json()) as { items?: GoogleCalendarItem[] };
+      const list: ExternalCalendarEvent[] = [];
+      for (const item of data.items ?? []) {
+        if (item.status === 'cancelled' || item.transparency === 'transparent') continue;
+        if (item.start?.date) {
+          const s = parseIsoDate(item.start.date);
+          const startMs = new Date(s.year, s.month - 1, s.day, 0, 0, 0).getTime();
+          const e = item.end?.date ? parseIsoDate(item.end.date) : null;
+          const endMs = e
+            ? new Date(e.year, e.month - 1, e.day, 0, 0, 0).getTime()
+            : startMs + 24 * 60 * 60 * 1000;
+          list.push({
+            id: `${cal.id}:${item.id ?? list.length}`,
+            title: item.summary || '予定あり',
+            startMs,
+            endMs: Math.max(startMs + 24 * 60 * 60 * 1000, endMs),
+            allDay: true,
+            source: cal.label,
+          });
+        } else if (item.start?.dateTime && item.end?.dateTime) {
+          const startMs = new Date(item.start.dateTime).getTime();
+          const endMs = new Date(item.end.dateTime).getTime();
+          if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
+            list.push({
+              id: `${cal.id}:${item.id ?? list.length}`,
+              title: item.summary || '予定あり',
+              startMs,
+              endMs: Math.max(startMs + 15 * 60 * 1000, endMs),
+              allDay: false,
+              source: cal.label,
+            });
+          }
+        }
+      }
+      return list;
+    }),
+  );
+
+  // Deduplicate identical start/end/title events shared across calendars
+  const seen = new Set<string>();
+  const out: ExternalCalendarEvent[] = [];
+  for (const list of fetchedLists) {
+    for (const ev of list) {
+      const sig = `${ev.startMs}:${ev.endMs}:${ev.title}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      out.push(ev);
     }
   }
   return out.sort((a, b) => a.startMs - b.startMs);

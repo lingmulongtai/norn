@@ -24,7 +24,7 @@ import type { MyEventItem } from './MyEventsView';
 import { NornMark } from './NornMark';
 
 interface TopBarProps {
-  route: 'home' | 'new' | 'poll' | 'edit';
+  route: 'home' | 'new' | 'poll' | 'edit' | 'legal';
   currentEventId?: string;
   items: MyEventItem[];
   onGoHome: () => void;
@@ -109,7 +109,7 @@ export function TopBar({
             </GlassButton>
           )}
 
-          {route !== 'home' && items.length > 0 && (
+          {route !== 'home' && route !== 'legal' && items.length > 0 && (
             <GlassMenu>
               <GlassMenuTrigger aria-label="マイイベント一覧">
                 <span className="text-[13px] font-medium">一覧</span>

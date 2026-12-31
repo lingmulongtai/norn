@@ -7,6 +7,7 @@ import {
 } from '@glass-hq/liquid-glass/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CreateEventView } from './components/CreateEventView';
+import { PrivacyPolicyView, TermsView } from './components/LegalPages';
 import { MyEventsView, type MyEventItem } from './components/MyEventsView';
 import { NornMark } from './components/NornMark';
 import { PollView } from './components/PollView';
@@ -31,6 +32,8 @@ type RouteState =
   | { kind: 'home' }
   | { kind: 'new' }
   | { kind: 'edit'; id: string }
+  | { kind: 'privacy' }
+  | { kind: 'terms' }
   | { kind: 'poll'; id: string; view: 'answer' | 'results'; created?: boolean };
 
 function parseLocation(): RouteState {
@@ -40,6 +43,12 @@ function parseLocation(): RouteState {
 
   if (path === '/new' || path === '/new/') {
     return { kind: 'new' };
+  }
+  if (path === '/privacy' || path === '/privacy/') {
+    return { kind: 'privacy' };
+  }
+  if (path === '/terms' || path === '/terms/') {
+    return { kind: 'terms' };
   }
   const editMatch = path.match(/^\/e\/([a-zA-Z0-9_-]+)\/edit\/?$/);
   if (editMatch) {
@@ -59,6 +68,8 @@ function parseLocation(): RouteState {
 
 function routeToUrl(next: RouteState): string {
   if (next.kind === 'new') return '/new';
+  if (next.kind === 'privacy') return '/privacy';
+  if (next.kind === 'terms') return '/terms';
   if (next.kind === 'edit') return `/e/${next.id}/edit`;
   if (next.kind === 'poll') {
     const qs = new URLSearchParams();
@@ -248,6 +259,20 @@ export function App() {
         return;
       }
 
+      if (route.kind === 'privacy') {
+        document.title = 'プライバシーポリシー — norn';
+        setLoading(false);
+        setError(null);
+        return;
+      }
+
+      if (route.kind === 'terms') {
+        document.title = '利用規約 — norn';
+        setLoading(false);
+        setError(null);
+        return;
+      }
+
       setLoading(true);
       setError(null);
       try {
@@ -361,7 +386,9 @@ export function App() {
         <GlassProgressiveBlur page top={92} max={18} />
 
         <TopBar
-          route={route.kind}
+          route={
+            route.kind === 'privacy' || route.kind === 'terms' ? 'legal' : route.kind
+          }
           currentEventId={
             route.kind === 'poll' || route.kind === 'edit' ? route.id : undefined
           }
@@ -408,6 +435,10 @@ export function App() {
               onDeleteEvent={handleDeleteEvent}
               onCopyUrl={(id) => void handleCopyEventUrl(id)}
             />
+          ) : route.kind === 'privacy' ? (
+            <PrivacyPolicyView onBack={() => navigate({ kind: 'home' })} />
+          ) : route.kind === 'terms' ? (
+            <TermsView onBack={() => navigate({ kind: 'home' })} />
           ) : route.kind === 'new' ? (
             <CreateEventView
               initialTemplate={copyTemplate}
@@ -487,7 +518,31 @@ export function App() {
             <span aria-hidden="true">·</span>
             <span>スケジューリング・日程調整アプリ</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                guardedNavigate({ kind: 'privacy' });
+              }}
+              className="cursor-pointer transition-colors hover:text-[#17161b]"
+            >
+              プライバシーポリシー
+            </a>
+            <span aria-hidden="true">·</span>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                guardedNavigate({ kind: 'terms' });
+              }}
+              className="cursor-pointer transition-colors hover:text-[#17161b]"
+            >
+              利用規約
+            </a>
+            <span aria-hidden="true">·</span>
             <a
               href="https://github.com/lingmulongtai"
               target="_blank"

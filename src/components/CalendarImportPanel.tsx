@@ -216,82 +216,46 @@ export function CalendarImportPanel({
 
           {tab === 'ical' && (
             <div className="space-y-3">
-              {/* Primary zero-setup path: Google / Apple / Outlook iCal URL */}
-              <form onSubmit={handleLoadIcalUrl} className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="ical-url-input"
-                    className="text-[12px] font-medium text-[#5e605c]"
-                  >
-                    iCal URL（Google / Apple / Outlook）
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowGuide((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11px] text-[#8a8d87] hover:text-[#17161b]"
-                  >
-                    <HelpCircle className="h-3 w-3" strokeWidth={1.75} />
-                    <span>取得手順</span>
-                  </button>
-                </div>
-
-                {showGuide && (
-                  <ol className="space-y-1 rounded-xl bg-[#f4f5f2] px-3 py-2 text-[11.5px] leading-relaxed text-[#5e605c]">
-                    <li>1. Googleカレンダー設定 → 対象カレンダーを選択</li>
-                    <li>2.「カレンダーの統合」→「iCal形式の非公開アドレス」をコピー</li>
-                    <li>3. 下の欄に貼って「読み込む」（Apple iCloudの webcal:// も対応）</li>
-                  </ol>
-                )}
-
+              {/* Primary 1-click Google OAuth sync */}
+              <div>
                 <div className="flex items-center gap-2">
-                  <input
-                    id="ical-url-input"
-                    type="url"
-                    value={icalUrl}
-                    onChange={(e) => setIcalUrl(e.target.value)}
-                    placeholder="https://calendar.google.com/.../basic.ics"
-                    className="apple-input min-w-0 flex-1 px-3 py-2 text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87]"
-                  />
-                  <GlassButton
-                    type="submit"
-                    tint="#17161b"
-                    style={{ color: '#fefffd' }}
-                    disabled={busyLoading || !icalUrl.trim()}
-                    className="shrink-0 text-[12px] font-medium"
-                  >
-                    {busyLoading ? '取得中' : '読込'}
-                  </GlassButton>
-                </div>
-              </form>
-
-              {/* Direct Google OAuth option */}
-              <div className="border-t border-[var(--hairline)] pt-2.5">
-                <div className="flex items-center justify-between gap-2">
                   <GlassButton
                     type="button"
+                    tint="#17161b"
+                    style={
+                      {
+                        color: '#fefffd',
+                        width: '100%',
+                        '--lg-button-height': '36px',
+                      } as React.CSSProperties
+                    }
                     disabled={busyLoading}
                     onClick={() => void handleGoogleOauth()}
-                    className="text-[12px] font-medium"
+                    className="flex-1 text-[12.5px] font-medium"
                   >
-                    <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>Googleアカウントで直接連携</span>
+                    <Link2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    <span>
+                      {busyLoading ? 'Googleから取得中...' : 'Googleカレンダーと直接連携'}
+                    </span>
                   </GlassButton>
-                  <button
-                    type="button"
-                    onClick={() => setShowOauthConfig((v) => !v)}
-                    className="text-[11px] text-[#8a8d87] hover:text-[#17161b]"
-                  >
-                    {googleClientId ? 'ID設定済' : 'Client ID設定'}
-                  </button>
+                  {!import.meta.env.VITE_GOOGLE_CLIENT_ID && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOauthConfig((v) => !v)}
+                      className="shrink-0 cursor-pointer text-[11px] text-[#8a8d87] hover:text-[#17161b]"
+                    >
+                      {googleClientId ? 'ID設定済' : 'ID設定'}
+                    </button>
+                  )}
                 </div>
 
-                {showOauthConfig && (
+                {showOauthConfig && !import.meta.env.VITE_GOOGLE_CLIENT_ID && (
                   <div className="mt-2 space-y-1.5 rounded-xl bg-[#f4f5f2] p-2.5">
                     <label
                       htmlFor="google-cid-input"
                       className="block text-[11px] text-[#5e605c]"
                     >
-                      Google OAuth 2.0 クライアントID（または .env.local の VITE_GOOGLE_CLIENT_ID）
+                      Google OAuth 2.0 クライアントID（または VITE_GOOGLE_CLIENT_ID）
                     </label>
                     <div className="flex items-center gap-1.5">
                       <input
@@ -309,7 +273,7 @@ export function CalendarImportPanel({
                           setShowOauthConfig(false);
                           onToast('Google Client IDを保存しました');
                         }}
-                        className="rounded-lg bg-[#17161b] px-2.5 py-1.5 text-[11.5px] font-medium text-[#fefffd]"
+                        className="cursor-pointer rounded-lg bg-[#17161b] px-2.5 py-1.5 text-[11.5px] font-medium text-[#fefffd]"
                       >
                         保存
                       </button>
@@ -317,6 +281,55 @@ export function CalendarImportPanel({
                   </div>
                 )}
               </div>
+
+              {/* Alternative: iCal URL for Google / Apple iCloud / Outlook */}
+              <form
+                onSubmit={handleLoadIcalUrl}
+                className="space-y-2 border-t border-[var(--hairline)] pt-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="ical-url-input"
+                    className="text-[12px] font-medium text-[#5e605c]"
+                  >
+                    または iCal URL（Apple / Outlook / Google）
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowGuide((v) => !v)}
+                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[#8a8d87] hover:text-[#17161b]"
+                  >
+                    <HelpCircle className="h-3 w-3" strokeWidth={1.75} />
+                    <span>取得手順</span>
+                  </button>
+                </div>
+
+                {showGuide && (
+                  <ol className="space-y-1 rounded-xl bg-[#f4f5f2] px-3 py-2 text-[11.5px] leading-relaxed text-[#5e605c]">
+                    <li>1. Googleカレンダー設定 → 対象カレンダーを選択</li>
+                    <li>2.「カレンダーの統合」→「iCal形式の非公開アドレス」をコピー</li>
+                    <li>3. 下の欄に貼って「読込」（Apple iCloudの webcal:// も対応）</li>
+                  </ol>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <input
+                    id="ical-url-input"
+                    type="url"
+                    value={icalUrl}
+                    onChange={(e) => setIcalUrl(e.target.value)}
+                    placeholder="https://calendar.google.com/.../basic.ics"
+                    className="apple-input min-w-0 flex-1 px-3 py-2 text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87]"
+                  />
+                  <GlassButton
+                    type="submit"
+                    disabled={busyLoading || !icalUrl.trim()}
+                    className="shrink-0 text-[12px] font-medium"
+                  >
+                    {busyLoading ? '取得中' : '読込'}
+                  </GlassButton>
+                </div>
+              </form>
             </div>
           )}
 
