@@ -6,6 +6,7 @@ import {
 } from '@glass-hq/liquid-glass/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CreateEventView } from './components/CreateEventView';
+import { NornMark } from './components/NornMark';
 import { PollView } from './components/PollView';
 import { TopBar } from './components/TopBar';
 import { fetchEvent, fetchEvents } from './lib/api';
@@ -89,7 +90,7 @@ export function App() {
       if (cancelled) return;
 
       if (route.kind === 'home') {
-        document.title = 'norn — 日程調整';
+        document.title = 'norn — スケジューリング・日程調整アプリ';
         setLoading(false);
         setError(null);
         return;
@@ -103,8 +104,8 @@ export function App() {
           setCurrentEvent(ev);
           document.title =
             route.view === 'results'
-              ? `${ev.title}（結果） — norn`
-              : `${ev.title} — norn`;
+              ? `${ev.title}（結果） — norn 日程調整`
+              : `${ev.title} — norn 日程調整`;
         }
       } catch (err) {
         if (!cancelled) {
@@ -126,8 +127,8 @@ export function App() {
     if (route.kind === 'poll' && currentEvent) {
       document.title =
         route.view === 'results'
-          ? `${currentEvent.title}（結果） — norn`
-          : `${currentEvent.title} — norn`;
+          ? `${currentEvent.title}（結果） — norn 日程調整`
+          : `${currentEvent.title} — norn 日程調整`;
     }
   }, [route, currentEvent]);
 
@@ -153,9 +154,9 @@ export function App() {
 
   return (
     <GlassProvider appearance="light" backdrop="#f9fbf8">
-      <div className="min-h-screen bg-[#f9fbf8] text-[#17161b]">
+      <div className="flex min-h-screen flex-col bg-[#f9fbf8] text-[#17161b]">
         {/* Progressive edge blur beneath floating Liquid Glass TopBar */}
-        <GlassProgressiveBlur page top={76} max={18} />
+        <GlassProgressiveBlur page top={88} max={18} />
 
         <TopBar
           route={route.kind}
@@ -167,53 +168,85 @@ export function App() {
           copiedKind={copiedKind}
         />
 
-        {route.kind === 'home' ? (
-          <CreateEventView
-            events={events}
-            onCreated={(ev) => {
-              setCurrentEvent(ev);
-              void refreshList();
-              navigate({ kind: 'poll', id: ev.id, view: 'answer', created: true });
-            }}
-            onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
-            onToast={showToast}
-          />
-        ) : loading && !currentEvent ? (
-          <div className="mx-auto flex max-w-[1060px] items-center justify-center px-5 py-24 text-[14px] text-[#8a8d87]">
-            読み込み中...
+        <div className="flex-1">
+          {route.kind === 'home' ? (
+            <CreateEventView
+              events={events}
+              onCreated={(ev) => {
+                setCurrentEvent(ev);
+                void refreshList();
+                navigate({ kind: 'poll', id: ev.id, view: 'answer', created: true });
+              }}
+              onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
+              onToast={showToast}
+            />
+          ) : loading && !currentEvent ? (
+            <div className="mx-auto flex max-w-[1060px] items-center justify-center px-5 py-24 text-[14px] text-[#8a8d87]">
+              読み込み中...
+            </div>
+          ) : error || !currentEvent ? (
+            <div className="mx-auto flex max-w-[520px] flex-col items-center gap-4 px-5 py-24 text-center">
+              <p className="text-[15px] text-[#5e605c]">
+                {error ?? '指定された日程調整が見つかりませんでした'}
+              </p>
+              <GlassButton
+                tint="#17161b"
+                style={{ color: '#fefffd' }}
+                onClick={() => navigate({ kind: 'home' })}
+              >
+                新しく日程調整を作る
+              </GlassButton>
+            </div>
+          ) : (
+            <PollView
+              event={currentEvent}
+              viewMode={route.view}
+              justCreated={Boolean(route.created)}
+              onDismissCreated={() =>
+                navigate({ kind: 'poll', id: route.id, view: route.view, created: false }, true)
+              }
+              onViewModeChange={(nextView) =>
+                navigate({ kind: 'poll', id: route.id, view: nextView }, true)
+              }
+              onEventUpdated={(updated) => {
+                setCurrentEvent(updated);
+                void refreshList();
+              }}
+              onCopyUrl={(kind) => void handleCopyUrl(kind)}
+              onToast={showToast}
+            />
+          )}
+        </div>
+
+        <footer className="mx-auto flex w-full max-w-[1060px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-[var(--hairline)] px-4 py-6 text-[12px] text-[#8a8d87] sm:px-8">
+          <div className="flex items-center gap-2">
+            <NornMark className="h-[13px] w-[20px] text-[#17161b]" />
+            <span className="font-semibold tracking-[-0.02em] text-[#17161b]">
+              norn
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>スケジューリング・日程調整アプリ</span>
           </div>
-        ) : error || !currentEvent ? (
-          <div className="mx-auto flex max-w-[520px] flex-col items-center gap-4 px-5 py-24 text-center">
-            <p className="text-[15px] text-[#5e605c]">
-              {error ?? '指定された日程調整が見つかりませんでした'}
-            </p>
-            <GlassButton
-              tint="#17161b"
-              style={{ color: '#fefffd' }}
-              onClick={() => navigate({ kind: 'home' })}
+          <div className="flex items-center gap-3">
+            <a
+              href="https://github.com/lingmulongtai"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition-colors hover:text-[#17161b]"
             >
-              新しく日程調整を作る
-            </GlassButton>
+              by lingmulongtai
+            </a>
+            <span aria-hidden="true">·</span>
+            <a
+              href="https://github.com/lingmulongtai/norn"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition-colors hover:text-[#17161b]"
+            >
+              GitHub
+            </a>
           </div>
-        ) : (
-          <PollView
-            event={currentEvent}
-            viewMode={route.view}
-            justCreated={Boolean(route.created)}
-            onDismissCreated={() =>
-              navigate({ kind: 'poll', id: route.id, view: route.view, created: false }, true)
-            }
-            onViewModeChange={(nextView) =>
-              navigate({ kind: 'poll', id: route.id, view: nextView }, true)
-            }
-            onEventUpdated={(updated) => {
-              setCurrentEvent(updated);
-              void refreshList();
-            }}
-            onCopyUrl={(kind) => void handleCopyUrl(kind)}
-            onToast={showToast}
-          />
-        )}
+        </footer>
 
         {/* Authentic Liquid Glass floating status toast */}
         {toast && (

@@ -1,6 +1,5 @@
 import {
   GlassButton,
-  GlassGroup,
   GlassMenu,
   GlassMenuHeading,
   GlassMenuItem,
@@ -13,6 +12,7 @@ import {
 } from '@glass-hq/liquid-glass/react';
 import { Check, ChevronDown, Eye, Link2, Pencil, Plus } from 'lucide-react';
 import type { PollSummary, ScheduleGranularity } from '../types';
+import { NornMark } from './NornMark';
 
 interface TopBarProps {
   route: 'home' | 'poll';
@@ -41,23 +41,29 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-40 mx-auto flex w-full max-w-[1060px] items-center justify-between gap-2 px-4 pt-4 pb-4 sm:gap-4 sm:px-8 sm:pt-5">
-      {/* Left Liquid Glass Group: Brand + Morphing Event Menu */}
-      <GlassGroup spacing={6} className="flex items-center gap-2">
-        <GlassButton onClick={onGoHome} aria-label="norn ホーム">
-          <svg
-            width="22"
-            height="14"
-            viewBox="0 0 24 16"
-            fill="none"
+      {/* Left: Prominent Liquid Glass Brand Capsule + Morphing Event Menu */}
+      <div className="flex items-center gap-1.5 sm:gap-2.5">
+        <GlassButton
+          onClick={onGoHome}
+          aria-label="norn — スケジューリング・日程調整アプリ ホーム"
+          className="brand-glass-pill"
+        >
+          <NornMark className="h-[18px] w-[28px] sm:h-[22px] sm:w-[34px]" />
+          <span className="text-[18px] font-bold tracking-[-0.04em] sm:text-[22px]">
+            norn
+          </span>
+          <span
             aria-hidden="true"
-            className="shrink-0"
-          >
-            <path
-              d="M7 1.5C3.962 1.5 1.5 3.962 1.5 7V9C1.5 12.038 3.962 14.5 7 14.5C9.1 14.5 10.6 13.1 12 13.1C13.4 13.1 14.9 14.5 17 14.5C20.038 14.5 22.5 12.038 22.5 9V7C22.5 3.962 20.038 1.5 17 1.5C14.9 1.5 13.4 2.9 12 2.9C10.6 2.9 9.1 1.5 7 1.5Z"
-              fill="currentColor"
-            />
-          </svg>
-          <span className="text-[14px] font-semibold tracking-[-0.02em]">norn</span>
+            className="mx-0.5 hidden h-5 w-px bg-[#17161b]/14 md:block"
+          />
+          <span className="hidden flex-col items-start text-left leading-[1.2] md:flex">
+            <span className="text-[11px] font-medium tracking-[-0.01em] text-[#5e605c]">
+              スケジューリングアプリ
+            </span>
+            <span className="text-[10px] font-normal tracking-[0.01em] text-[#8a8d87]">
+              by lingmulongtai
+            </span>
+          </span>
         </GlassButton>
 
         {events.length > 0 && (
@@ -70,9 +76,9 @@ export function TopBar({
             <GlassMenuPopup
               aria-label="作成済みの日程調整"
               align="start"
-              style={{ '--lg-menu-width': '236px' } as React.CSSProperties}
+              style={{ '--lg-menu-width': '244px' } as React.CSSProperties}
             >
-              <GlassMenuHeading>作成済みの日程調整</GlassMenuHeading>
+              <GlassMenuHeading>norn · 作成済みの日程調整</GlassMenuHeading>
               {events.map((ev) => {
                 const active = route === 'poll' && ev.id === currentEventId;
                 return (
@@ -111,7 +117,7 @@ export function TopBar({
             </GlassMenuPopup>
           </GlassMenu>
         )}
-      </GlassGroup>
+      </div>
 
       {/* Right controls: untinted GlassMenu + standalone dark-tinted primary GlassButton */}
       <div className="flex shrink-0 items-center gap-2">

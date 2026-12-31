@@ -85,6 +85,20 @@
   aspect-ratio: 1;
 }
 
+/* Official Liquid Glass size tokens for the prominent brand capsule */
+.brand-glass-pill {
+  --lg-button-padding: 13px;
+  gap: 7px;
+}
+
+@media (min-width: 640px) {
+  .brand-glass-pill {
+    --lg-button-height: 46px;
+    --lg-button-padding: 18px;
+    gap: 9px;
+  }
+}
+
 @keyframes gentle-in {
   from {
     opacity: 0;

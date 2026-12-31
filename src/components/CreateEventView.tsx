@@ -168,7 +168,7 @@ export function CreateEventView({
   };
 
   return (
-    <main className="mx-auto w-full max-w-[1060px] px-4 pb-20 sm:px-8">
+    <main className="mx-auto w-full max-w-[1060px] px-4 pb-14 sm:px-8">
       <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-10">
         {/* Left: Double-Bezel Liquid Calendar (or Live Time-Grid Preview) */}
         <section className="w-full flex-1 lg:max-w-[616px]">
@@ -283,11 +283,27 @@ export function CreateEventView({
         {/* Right: Poll Creation Studio Form */}
         <aside className="w-full shrink-0 lg:w-[364px] lg:pt-1">
           <div className="border-b border-[var(--hairline)] pb-4">
+            <div className="mb-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[#8a8d87]">
+              <span className="font-semibold tracking-[-0.015em] text-[#17161b]">
+                norn
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>スケジューリング・日程調整アプリ</span>
+              <span aria-hidden="true">·</span>
+              <a
+                href="https://github.com/lingmulongtai"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="transition-colors hover:text-[#17161b]"
+              >
+                by lingmulongtai
+              </a>
+            </div>
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#17161b]">
               新しい日程調整を作る
             </h1>
             <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#5e605c]">
-              日単位でも時間帯・時間刻みでも、登録不要のアンケートをすぐ発行できます。
+              なぞって選ぶ、登録不要の日程調整。日単位でも時間帯・時間刻みでもすぐ発行できます。
             </p>
           </div>
 
