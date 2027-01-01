@@ -50,6 +50,14 @@ export interface PollResponse {
   anonymized?: boolean;
 }
 
+export interface CoverCredit {
+  author: string;
+  authorUrl?: string;
+  source: 'unsplash' | 'pexels' | 'openverse' | 'wikimedia';
+  sourceLabel?: string;
+  sourceUrl: string;
+}
+
 export interface PollEvent {
   id: string;
   title: string;
@@ -69,8 +77,10 @@ export interface PollEvent {
   decidedSlot: string | null;
   resultsVisibility: ResultsVisibility;
   allowMultipleResponses: boolean;
-  /** Cover background: null | "preset:<id>" | "/api/covers/<id>" */
+  /** Cover background: null | "preset:<id>" | "/api/covers/<id>" | allowlisted stock HTTPS URL */
   coverImage: string | null;
+  /** Photographer attribution for external stock covers (Unsplash / Pexels / Wikimedia) */
+  coverCredit?: CoverCredit | null;
   hasPasscode: boolean;
   createdAt: string;
   responses: PollResponse[];

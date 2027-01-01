@@ -1,5 +1,10 @@
 import { deleteEvent, getEvent, updateEvent } from '../../../server/store.js';
-import type { ResultsVisibility, ScheduleGranularity, TimeConfig } from '../../../src/types.js';
+import type {
+  CoverCredit,
+  ResultsVisibility,
+  ScheduleGranularity,
+  TimeConfig,
+} from '../../../src/types.js';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -69,6 +74,10 @@ export async function PATCH(request: Request): Promise<Response> {
       coverImage:
         body.coverImage === null || typeof body.coverImage === 'string'
           ? body.coverImage
+          : undefined,
+      coverCredit:
+        body.coverCredit === null || (body.coverCredit && typeof body.coverCredit === 'object')
+          ? (body.coverCredit as CoverCredit | null)
           : undefined,
       passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
       creatorToken:

@@ -1,8 +1,34 @@
 import { ImageResponse } from '@vercel/og';
-import { getCoverPreset, isUploadedCover } from '../src/lib/covers.js';
+import { getCoverPreset, isExternalStockCover, isUploadedCover } from '../src/lib/covers.js';
 import type { PollSummary } from '../src/types.js';
 import { readCoverImage } from './coverStore.js';
 import { getEventSummary } from './store.js';
+
+async function fetchStockCoverDataUrl(url: string): Promise<string | null> {
+  if (!isExternalStockCover(url)) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'norn-og-renderer/1.0 (https://norn.lingmulongtai.dev)',
+        Accept: 'image/jpeg, image/png',
+      },
+    });
+    if (!res.ok) return null;
+    if (res.url && !isExternalStockCover(res.url)) return null;
+    const ct = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0].trim().toLowerCase();
+    if (ct !== 'image/jpeg' && ct !== 'image/jpg' && ct !== 'image/png') return null;
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength === 0 || ab.byteLength > 4 * 1024 * 1024) return null;
+    return `data:${ct === 'image/jpg' ? 'image/jpeg' : ct};base64,${Buffer.from(ab).toString('base64')}`;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const fontCache = new Map<string, ArrayBuffer>();
 
@@ -134,7 +160,7 @@ export async function renderOgImageResponse(eventId?: string | null): Promise<Re
       ? 'タップして回答する →'
       : '今すぐ日程調整をつくる →';
 
-  // Resolve cover image if configured (uploaded cover read directly from Blob/disk, or curated preset)
+  // Resolve cover image if configured (uploaded cover, external stock photo, or curated preset)
   let coverPhotoDataUrl: string | null = null;
   const preset = summary ? getCoverPreset(summary.coverImage) : null;
   if (summary && isUploadedCover(summary.coverImage)) {
@@ -143,6 +169,8 @@ export async function renderOgImageResponse(eventId?: string | null): Promise<Re
     if (asset) {
       coverPhotoDataUrl = `data:${asset.contentType};base64,${asset.buffer.toString('base64')}`;
     }
+  } else if (summary && isExternalStockCover(summary.coverImage)) {
+    coverPhotoDataUrl = await fetchStockCoverDataUrl(summary.coverImage!);
   }
   const hasCover = Boolean(coverPhotoDataUrl || preset);
 

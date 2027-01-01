@@ -80,6 +80,39 @@ export const COVER_PRESETS: readonly CoverPreset[] = [
   },
 ] as const;
 
+export interface StockPhotoResult {
+  id: string;
+  thumbUrl: string;
+  fullUrl: string;
+  alt: string;
+  width: number;
+  height: number;
+  author: string;
+  authorUrl?: string;
+  source: 'unsplash' | 'pexels' | 'openverse' | 'wikimedia';
+  sourceLabel?: string;
+  sourceUrl: string;
+  /** Unsplash download_location endpoint to ping when selected (required by Unsplash API guidelines) */
+  downloadLocation?: string;
+}
+
+export const STOCK_COVER_HOSTS = [
+  'images.unsplash.com',
+  'images.pexels.com',
+  'cdn.stocksnap.io',
+  'images.rawpixel.com',
+  'live.staticflickr.com',
+  'upload.wikimedia.org',
+  'thumb.wikimedia.org',
+] as const;
+
+/** Stock hosts that do not send Access-Control-Allow-Origin headers (proxied via edge cache for WebGL Liquid Glass refraction) */
+export const NON_CORS_STOCK_HOSTS = [
+  'cdn.stocksnap.io',
+  'images.rawpixel.com',
+  'live.staticflickr.com',
+] as const;
+
 export function getCoverPreset(coverImage: string | null | undefined): CoverPreset | null {
   if (!coverImage || !coverImage.startsWith('preset:')) return null;
   return COVER_PRESETS.find((p) => p.value === coverImage) ?? null;
@@ -87,4 +120,38 @@ export function getCoverPreset(coverImage: string | null | undefined): CoverPres
 
 export function isUploadedCover(coverImage: string | null | undefined): boolean {
   return Boolean(coverImage && coverImage.startsWith('/api/covers/'));
+}
+
+export function isExternalStockCover(coverImage: string | null | undefined): boolean {
+  if (!coverImage || !coverImage.startsWith('https://')) return false;
+  try {
+    const u = new URL(coverImage);
+    return (STOCK_COVER_HOSTS as readonly string[]).includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isPhotoCover(coverImage: string | null | undefined): boolean {
+  return isUploadedCover(coverImage) || isExternalStockCover(coverImage);
+}
+
+/**
+ * Returns a CORS-safe URL for browser rendering.
+ * Unsplash / Pexels / Wikimedia already send ACAO: * and are hotlinked directly (Unsplash API requirement);
+ * non-CORS stock CDNs route through the allowlisted edge-cached proxy so WebGL Liquid Glass refracts cleanly.
+ */
+export function resolveRenderableCoverUrl(coverImage: string | null | undefined): string {
+  if (!coverImage) return '';
+  if (coverImage.startsWith('https://')) {
+    try {
+      const u = new URL(coverImage);
+      if ((NON_CORS_STOCK_HOSTS as readonly string[]).includes(u.hostname)) {
+        return `/api/covers/proxy?url=${encodeURIComponent(coverImage)}`;
+      }
+    } catch {
+      return coverImage;
+    }
+  }
+  return coverImage;
 }

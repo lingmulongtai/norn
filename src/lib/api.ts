@@ -1,5 +1,6 @@
 import type {
   Availability,
+  CoverCredit,
   PollEvent,
   PollResponse,
   PollSummary,
@@ -7,6 +8,7 @@ import type {
   ScheduleGranularity,
   TimeConfig,
 } from '../types';
+import type { StockPhotoResult } from './covers';
 
 export class ApiError extends Error {
   status: number;
@@ -92,6 +94,7 @@ export async function createEventApi(payload: {
   resultsVisibility: ResultsVisibility;
   allowMultipleResponses: boolean;
   coverImage: string | null;
+  coverCredit?: CoverCredit | null;
   passcode?: string;
 }): Promise<{ event: PollEvent; creatorToken: string }> {
   return requestJson<{ event: PollEvent; creatorToken: string }>('/api/events', {
@@ -182,6 +185,7 @@ export async function updateEventApi(
     resultsVisibility?: ResultsVisibility;
     allowMultipleResponses?: boolean;
     coverImage?: string | null;
+    coverCredit?: CoverCredit | null;
     passcode?: string;
     creatorToken?: string;
   },
@@ -200,4 +204,24 @@ export async function uploadCoverImageApi(
     method: 'POST',
     body: JSON.stringify({ dataUrl }),
   });
+}
+
+export async function searchCoverPhotosApi(query: string): Promise<{
+  provider: 'unsplash' | 'pexels' | 'openverse' | 'wikimedia';
+  results: StockPhotoResult[];
+}> {
+  const qs = new URLSearchParams({ q: query });
+  return requestJson(`/api/covers/search?${qs.toString()}`);
+}
+
+export async function trackCoverSelectionApi(downloadLocation: string): Promise<void> {
+  try {
+    await fetch('/api/covers/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ downloadLocation }),
+    });
+  } catch {
+    // non-blocking analytics ping
+  }
 }

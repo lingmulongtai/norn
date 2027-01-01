@@ -3,7 +3,9 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 import { readCoverImage, saveCoverImage } from './server/coverStore';
+import { searchStockCoverPhotos, trackUnsplashDownload } from './server/coverSearch';
 import { renderOgImageResponse } from './server/ogImage';
+import { NON_CORS_STOCK_HOSTS } from './src/lib/covers';
 import {
   createEvent,
   deleteEvent,
@@ -14,7 +16,12 @@ import {
   updateEvent,
   upsertResponse,
 } from './server/store';
-import type { ResultsVisibility, ScheduleGranularity, TimeConfig } from './src/types';
+import type {
+  CoverCredit,
+  ResultsVisibility,
+  ScheduleGranularity,
+  TimeConfig,
+} from './src/types';
 
 function readBodyBuffer(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -67,6 +74,60 @@ function localApiPlugin(): Plugin {
           res.statusCode = ogRes.status;
           ogRes.headers.forEach((v, k) => res.setHeader(k, v));
           res.end(Buffer.from(await ogRes.arrayBuffer()));
+          return;
+        }
+
+        if (pathname === '/api/covers/search' && method === 'GET') {
+          const q = url.searchParams.get('q') ?? '';
+          const result = await searchStockCoverPhotos(q);
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (pathname === '/api/covers/track' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const ok =
+            typeof body.downloadLocation === 'string'
+              ? await trackUnsplashDownload(body.downloadLocation)
+              : false;
+          sendJson(res, 200, { ok });
+          return;
+        }
+
+        if (pathname === '/api/covers/proxy' && method === 'GET') {
+          const target = url.searchParams.get('url') ?? '';
+          let allowed = false;
+          try {
+            const parsed = new URL(target);
+            allowed =
+              parsed.protocol === 'https:' &&
+              (NON_CORS_STOCK_HOSTS as readonly string[]).includes(parsed.hostname);
+          } catch {
+            allowed = false;
+          }
+          if (!allowed) {
+            res.statusCode = 400;
+            res.end('Disallowed host');
+            return;
+          }
+          const upstream = await fetch(target, {
+            headers: {
+              'User-Agent': 'norn-schedule-app/1.0 (https://norn.lingmulongtai.dev)',
+              Accept: 'image/jpeg, image/png, image/webp, image/*',
+            },
+          });
+          if (!upstream.ok) {
+            res.statusCode = 502;
+            res.end('Upstream error');
+            return;
+          }
+          const ct = (upstream.headers.get('content-type') ?? 'image/jpeg').split(';')[0].trim();
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          res.statusCode = 200;
+          res.setHeader('Content-Type', ct);
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.end(buf);
           return;
         }
 
@@ -164,6 +225,11 @@ function localApiPlugin(): Plugin {
               body.coverImage === null || typeof body.coverImage === 'string'
                 ? body.coverImage
                 : null,
+            coverCredit:
+              body.coverCredit === null ||
+              (body.coverCredit && typeof body.coverCredit === 'object')
+                ? (body.coverCredit as CoverCredit | null)
+                : null,
             passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
           });
           sendJson(res, 201, created);
@@ -221,6 +287,11 @@ function localApiPlugin(): Plugin {
             coverImage:
               body.coverImage === null || typeof body.coverImage === 'string'
                 ? body.coverImage
+                : undefined,
+            coverCredit:
+              body.coverCredit === null ||
+              (body.coverCredit && typeof body.coverCredit === 'object')
+                ? (body.coverCredit as CoverCredit | null)
                 : undefined,
             passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
             creatorToken:

@@ -9,6 +9,7 @@ import {
   DEFAULT_PERIODS,
   DEFAULT_TIME_CONFIG,
   type Availability,
+  type CoverCredit,
   type CustomSlotOption,
   type PollEvent,
   type PollResponse,
@@ -17,6 +18,7 @@ import {
   type ScheduleGranularity,
   type TimeConfig,
 } from '../src/types.js';
+import { isExternalStockCover } from '../src/lib/covers.js';
 import { isValidCoverId } from './coverStore.js';
 
 interface StoredPollResponse extends Omit<PollResponse, 'hasPasscode' | 'isMine' | 'anonymized'> {
@@ -116,13 +118,40 @@ function sanitizeVisibility(raw?: string | null): ResultsVisibility {
 function sanitizeCoverImage(raw?: string | null): string | null {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > 1024) return null;
   if (COVER_PRESET_RE.test(trimmed)) return trimmed;
   if (trimmed.startsWith('/api/covers/')) {
     const id = trimmed.slice('/api/covers/'.length);
     if (isValidCoverId(id)) return `/api/covers/${id}`;
   }
+  if (isExternalStockCover(trimmed)) return trimmed;
   return null;
+}
+
+function sanitizeCoverCredit(raw?: unknown): CoverCredit | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const source = obj.source;
+  if (
+    source !== 'unsplash' &&
+    source !== 'pexels' &&
+    source !== 'openverse' &&
+    source !== 'wikimedia'
+  ) {
+    return null;
+  }
+  const author = typeof obj.author === 'string' ? obj.author.trim().slice(0, 80) : '';
+  const sourceUrl = typeof obj.sourceUrl === 'string' ? obj.sourceUrl.trim().slice(0, 300) : '';
+  const sourceLabel =
+    typeof obj.sourceLabel === 'string' && obj.sourceLabel.trim()
+      ? obj.sourceLabel.trim().slice(0, 40)
+      : undefined;
+  const authorUrl =
+    typeof obj.authorUrl === 'string' && obj.authorUrl.startsWith('https://')
+      ? obj.authorUrl.trim().slice(0, 300)
+      : undefined;
+  if (!author || !sourceUrl.startsWith('https://')) return null;
+  return { author, authorUrl, source, sourceLabel, sourceUrl };
 }
 
 function sanitizeTimeConfig(
@@ -233,6 +262,7 @@ function normalizeEvent(
     resultsVisibility: sanitizeVisibility(raw.resultsVisibility),
     allowMultipleResponses: raw.allowMultipleResponses ?? true,
     coverImage: sanitizeCoverImage(raw.coverImage),
+    coverCredit: sanitizeCoverCredit(raw.coverCredit),
     responses: Array.isArray(raw.responses) ? raw.responses : [],
   };
 }
@@ -384,11 +414,15 @@ async function ensurePostgresSchema(): Promise<void> {
           results_visibility TEXT NOT NULL DEFAULT 'public',
           allow_multiple_responses BOOLEAN NOT NULL DEFAULT TRUE,
           cover_image TEXT,
+          cover_credit JSONB,
           passcode_hash TEXT,
           creator_token_hash TEXT,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
+      `;
+      await sql`
+        ALTER TABLE norn_events ADD COLUMN IF NOT EXISTS cover_credit JSONB
       `;
       await sql`
         CREATE TABLE IF NOT EXISTS norn_responses (
@@ -504,6 +538,7 @@ function rowToStoredEvent(
         ? true
         : Boolean(row.allow_multiple_responses),
     coverImage: row.cover_image ? String(row.cover_image) : null,
+    coverCredit: sanitizeCoverCredit(row.cover_credit),
     passcodeHash: row.passcode_hash ? String(row.passcode_hash) : null,
     creatorTokenHash: row.creator_token_hash ? String(row.creator_token_hash) : null,
     createdAt:
@@ -701,6 +736,7 @@ export async function createEvent(input: {
   resultsVisibility?: ResultsVisibility;
   allowMultipleResponses?: boolean;
   coverImage?: string | null;
+  coverCredit?: CoverCredit | null;
   passcode?: string;
 }): Promise<{ event: PollEvent; creatorToken: string }> {
   const id = crypto.randomBytes(9).toString('base64url');
@@ -740,6 +776,7 @@ export async function createEvent(input: {
     resultsVisibility: sanitizeVisibility(input.resultsVisibility),
     allowMultipleResponses: input.allowMultipleResponses !== false,
     coverImage: sanitizeCoverImage(input.coverImage),
+    coverCredit: sanitizeCoverCredit(input.coverCredit),
     passcodeHash:
       input.passcode && input.passcode.trim() ? hashPasscode(input.passcode) : null,
     creatorTokenHash: hashCreatorToken(creatorToken),
@@ -754,7 +791,7 @@ export async function createEvent(input: {
       INSERT INTO norn_events (
         id, title, description, granularity, time_config, candidate_dates,
         default_month, time_zone, allow_maybe, deadline, closed, decided_slot,
-        results_visibility, allow_multiple_responses, cover_image,
+        results_visibility, allow_multiple_responses, cover_image, cover_credit,
         passcode_hash, creator_token_hash, created_at, updated_at
       ) VALUES (
         ${ev.id}, ${ev.title}, ${ev.description}, ${ev.granularity},
@@ -763,6 +800,7 @@ export async function createEvent(input: {
         ${ev.defaultMonth}, ${ev.timeZone}, ${ev.allowMaybe}, ${ev.deadline},
         ${ev.closed}, ${ev.decidedSlot}, ${ev.resultsVisibility},
         ${ev.allowMultipleResponses}, ${ev.coverImage},
+        ${ev.coverCredit ? JSON.stringify(ev.coverCredit) : null}::jsonb,
         ${ev.passcodeHash}, ${ev.creatorTokenHash ?? null},
         ${ev.createdAt}::timestamptz, ${ev.createdAt}::timestamptz
       )
@@ -1110,6 +1148,7 @@ export async function updateEvent(
     resultsVisibility?: ResultsVisibility;
     allowMultipleResponses?: boolean;
     coverImage?: string | null;
+    coverCredit?: CoverCredit | null;
     passcode?: string;
     creatorToken?: string;
   },
@@ -1202,6 +1241,10 @@ export async function updateEvent(
     }
     if (input.coverImage !== undefined) {
       ev.coverImage = sanitizeCoverImage(input.coverImage);
+      if (!ev.coverImage) ev.coverCredit = null;
+    }
+    if (input.coverCredit !== undefined) {
+      ev.coverCredit = ev.coverImage ? sanitizeCoverCredit(input.coverCredit) : null;
     }
     return { ok: true };
   };
@@ -1229,6 +1272,7 @@ export async function updateEvent(
           results_visibility = ${ev.resultsVisibility},
           allow_multiple_responses = ${ev.allowMultipleResponses},
           cover_image = ${ev.coverImage},
+          cover_credit = ${ev.coverCredit ? JSON.stringify(ev.coverCredit) : null}::jsonb,
           updated_at = NOW()
       WHERE id = ${eventId}
     `;
