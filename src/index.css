@@ -147,32 +147,47 @@
   background-color: rgba(20, 22, 28, 0.86);
 }
 
+/* Fixed geometry across cover on/off so toggling a background never shifts position or size */
 .cover-side-panel {
-  transition: background-color 220ms ease, border-color 220ms ease, padding 220ms ease;
+  padding: 18px 18px 20px;
+  border: 1px solid transparent;
+  border-radius: 26px;
+  background-color: transparent;
+  box-shadow: none;
+  transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+@media (min-width: 1024px) {
+  .cover-side-panel {
+    padding: 20px 22px 22px;
+  }
 }
 
 :root[data-has-cover="1"] .cover-side-panel {
   background-color: rgba(254, 255, 253, 0.82);
   backdrop-filter: blur(22px) saturate(1.45);
   -webkit-backdrop-filter: blur(22px) saturate(1.45);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: 26px;
-  padding: 20px 22px 22px;
+  border-color: rgba(255, 255, 255, 0.72);
   box-shadow: 0 10px 34px rgba(23, 22, 27, 0.1);
 }
 
 :root[data-theme="dark"][data-has-cover="1"] .cover-side-panel {
   background-color: rgba(20, 22, 28, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.12);
   box-shadow: 0 12px 38px rgba(0, 0, 0, 0.38);
+}
+
+.cover-caption-pill {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background-color: transparent;
+  transition: background-color 220ms ease;
 }
 
 :root[data-has-cover="1"] .cover-caption-pill {
   background-color: rgba(254, 255, 253, 0.76);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border-radius: 999px;
-  padding: 4px 12px;
 }
 
 :root[data-theme="dark"][data-has-cover="1"] .cover-caption-pill {

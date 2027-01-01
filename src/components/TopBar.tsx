@@ -90,7 +90,7 @@ export function TopBar({
             : 'bg-gradient-to-b from-[#f9fbf8]/92 via-[#f9fbf8]/72 to-transparent'
       }`}
     >
-      <div className="mx-auto flex w-full max-w-[1060px] items-center justify-between gap-2 px-4 pt-4 pb-4 sm:gap-4 sm:px-8 sm:pt-5 sm:pb-5">
+      <div className="mx-auto flex w-full max-w-[1100px] items-center justify-between gap-2 px-4 pt-4 pb-4 sm:gap-4 sm:px-8 sm:pt-5 sm:pb-5">
         {/* Left: Unboxed, bold norn brand title & subtitle (pointer-cursor link to Home) */}
         <a
           href="/"

@@ -852,7 +852,7 @@ export function PollView({
           : t('common.granularity.minutes', { minutes: event.timeConfig.stepMinutes });
 
   return (
-    <main className="mx-auto w-full max-w-[1060px] px-4 pb-16 sm:px-8">
+    <main className="mx-auto w-full max-w-[1100px] px-4 pb-16 sm:px-8">
       {/* Newly created share banner */}
       {justCreated && (
         <div className="animate-gentle-in mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--hairline-strong)] bg-[var(--card-bg)] px-4 py-3 shadow-sm">
@@ -911,7 +911,7 @@ export function PollView({
         </div>
       )}
 
-      <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-10">
+      <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-6">
         {/* Left primary stage: Mode Switcher + Double-Bezel Liquid Surface (or Matrix Table) */}
         <section className="w-full flex-1 lg:max-w-[616px]">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 px-1">
@@ -1198,7 +1198,7 @@ export function PollView({
         </section>
 
         {/* Right contextual panel */}
-        <aside className="cover-side-panel w-full shrink-0 lg:w-[356px] lg:pt-1">
+        <aside className="cover-side-panel w-full shrink-0 lg:-mt-5 lg:w-[402px]">
           {/* Event meta header */}
           <div className="border-b border-[var(--hairline)] pb-5">
             <div className="flex items-start justify-between gap-2.5">
