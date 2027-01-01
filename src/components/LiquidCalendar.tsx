@@ -16,8 +16,11 @@ import {
 } from '../lib/dates';
 import { useI18n } from '../lib/i18n';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
+import { useTheme } from '../lib/theme';
 import type { Availability, SlotAggregate } from '../types';
 import {
+  DARK_PALETTE,
+  DEFAULT_PALETTE,
   LiquidMetaballCanvas,
   type CellLiquidTarget,
 } from './LiquidMetaballCanvas';
@@ -87,6 +90,7 @@ export function LiquidCalendar({
   onFinishPickingDeadline,
 }: LiquidCalendarProps) {
   const { locale, t } = useI18n();
+  const { resolved: theme } = useTheme();
   const weekdays = getWeekdays(locale);
   const monthHeading = formatMonthHeading(month, locale);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -336,13 +340,13 @@ export function LiquidCalendar({
     if (cell.inCurrentMonth && (pickingDeadline || mode === 'heatmap' || isSelectable(cell))) {
       setHoveredIndex(idx);
       if (!pickingDeadline && mode === 'heatmap' && onHoverSlot) onHoverSlot(cell.iso);
-      if (!pickingDeadline && mode === 'answer' && onHoverBusy) {
+      if (!pickingDeadline && (mode === 'answer' || mode === 'create') && onHoverBusy) {
         onHoverBusy(busyMap?.has(cell.iso) ? cell.iso : null);
       }
     } else {
       setHoveredIndex(null);
       if (mode === 'heatmap' && onHoverSlot) onHoverSlot(null);
-      if (mode === 'answer' && onHoverBusy) onHoverBusy(null);
+      if ((mode === 'answer' || mode === 'create') && onHoverBusy) onHoverBusy(null);
     }
 
     if (!pickingDeadline && dragRef.current.active && (mode === 'answer' || mode === 'create')) {
@@ -354,7 +358,7 @@ export function LiquidCalendar({
     setHoveredIndex(null);
     setPointerNorm((p) => ({ ...p, active: false }));
     if (mode === 'heatmap' && onHoverSlot) onHoverSlot(null);
-    if (mode === 'answer' && onHoverBusy) onHoverBusy(null);
+    if ((mode === 'answer' || mode === 'create') && onHoverBusy) onHoverBusy(null);
   };
 
   const handleMonthStep = (delta: number) => {
@@ -405,8 +409,8 @@ export function LiquidCalendar({
                 {onFinishPickingDeadline && (
                   <GlassButton
                     type="button"
-                    tint="#17161b"
-                    style={{ color: '#fefffd' }}
+                    tint={theme === 'dark' ? '#f4f6f3' : '#17161b'}
+                    style={{ color: theme === 'dark' ? '#14151a' : '#fefffd' }}
                     onClick={onFinishPickingDeadline}
                     className="text-[12.5px] font-medium"
                   >
@@ -462,6 +466,7 @@ export function LiquidCalendar({
             targets={liquidTargets}
             hoveredIndex={pickingDeadline ? null : hoveredIndex}
             pointerNorm={pointerNorm}
+            palette={theme === 'dark' ? DARK_PALETTE : DEFAULT_PALETTE}
             snapKey={month}
           />
 
@@ -487,7 +492,9 @@ export function LiquidCalendar({
             let textClass = 'text-[#17161b]';
             if (!cell.inCurrentMonth || isRestrictedOut) {
               textClass = 'text-[#c6c8c4]';
-            } else if (isDeadline || isDark) {
+            } else if (isDeadline) {
+              textClass = 'text-white';
+            } else if (isDark) {
               textClass = 'text-[#fefffd]';
             }
 
@@ -501,7 +508,9 @@ export function LiquidCalendar({
               !marks[cell.iso];
 
             const busyEvents =
-              mode === 'answer' && cell.inCurrentMonth ? busyMap?.get(cell.iso) : undefined;
+              (mode === 'answer' || mode === 'create') && cell.inCurrentMonth
+                ? busyMap?.get(cell.iso)
+                : undefined;
 
             const isDisabled = pickingDeadline
               ? !cell.inCurrentMonth
@@ -623,13 +632,13 @@ export function LiquidCalendar({
                   />
                 )}
 
-                {/* Minimal single Today dot (inverts to white on black ink or red deadline drop) */}
+                {/* Minimal single Today dot (inverts cleanly in light, dark, and red deadline drop) */}
                 {isToday && (
                   <span
                     aria-hidden="true"
                     className={`pointer-events-none absolute z-10 h-[4.5px] w-[4.5px] rounded-full transition-colors duration-150 ${
                       isDeadline
-                        ? 'bottom-[9px] bg-[#fefffd] sm:bottom-[11px]'
+                        ? 'bottom-[9px] bg-white sm:bottom-[11px]'
                         : info.subLabel
                           ? `top-[6px] sm:top-[8px] ${isDark ? 'bg-[#fefffd]' : 'bg-[#17161b]'}`
                           : `bottom-[7px] sm:bottom-[9px] ${isDark ? 'bg-[#fefffd]' : 'bg-[#17161b]'}`

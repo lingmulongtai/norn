@@ -27,6 +27,14 @@ export const DEFAULT_PALETTE: LiquidPalette = {
   l3: [23 / 255, 22 / 255, 27 / 255],       // #17161b (○ OK / heatmap peak)
 };
 
+export const DARK_PALETTE: LiquidPalette = {
+  hover: [42 / 255, 45 / 255, 56 / 255],    // #2a2d38
+  l0: [38 / 255, 41 / 255, 51 / 255],       // #262933 (heatmap low)
+  l1: [68 / 255, 72 / 255, 86 / 255],       // #444856 (△ maybe / heatmap mid)
+  l2: [158 / 255, 163 / 255, 174 / 255],    // #9ea3ae (heatmap high)
+  l3: [244 / 255, 246 / 255, 243 / 255],    // #f4f6f3 (○ OK / heatmap peak)
+};
+
 interface Props {
   rows: number;
   cols: number;
@@ -294,6 +302,10 @@ export function LiquidMetaballCanvas({
 
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
+
+  useEffect(() => {
+    wakeRef.current?.();
+  }, [palette]);
 
   const prevSnapRef = useRef<string | null>(null);
   const prevDimsRef = useRef(`${cols}x${rows}`);

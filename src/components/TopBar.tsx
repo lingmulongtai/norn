@@ -16,11 +16,17 @@ import {
   ChevronLeft,
   Eye,
   Globe,
+  KeyRound,
   Link2,
+  Monitor,
+  Moon,
   Pencil,
   Plus,
+  QrCode,
+  Sun,
 } from 'lucide-react';
 import { LOCALES, useI18n } from '../lib/i18n';
+import { useTheme, type ThemeMode } from '../lib/theme';
 import type { ScheduleGranularity } from '../types';
 import type { MyEventItem } from './MyEventsView';
 import { NornMark } from './NornMark';
@@ -28,13 +34,16 @@ import { NornMark } from './NornMark';
 interface TopBarProps {
   route: 'home' | 'new' | 'poll' | 'edit' | 'legal';
   currentEventId?: string;
+  hasCover?: boolean;
+  isOrganizer?: boolean;
   items: MyEventItem[];
   onGoHome: () => void;
   onCreateNew: () => void;
   onBackToPoll?: () => void;
   onSelectEvent: (id: string, view?: 'answer' | 'results') => void;
-  onCopyUrl: (kind: 'answer' | 'results') => void;
-  copiedKind: 'answer' | 'results' | null;
+  onCopyUrl: (kind: 'answer' | 'results' | 'manage') => void;
+  onOpenQr?: () => void;
+  copiedKind: 'answer' | 'results' | 'manage' | null;
 }
 
 const PRIMARY_LOCALES = LOCALES.filter((l) => l.primary);
@@ -43,26 +52,44 @@ const OTHER_LOCALES = LOCALES.filter((l) => !l.primary);
 export function TopBar({
   route,
   currentEventId,
+  hasCover = false,
+  isOrganizer = false,
   items,
   onGoHome,
   onCreateNew,
   onBackToPoll,
   onSelectEvent,
   onCopyUrl,
+  onOpenQr,
   copiedKind,
 }: TopBarProps) {
   const { locale, localeMeta, setLocale, t } = useI18n();
+  const { mode: themeMode, resolved: resolvedTheme, setMode: setThemeMode } = useTheme();
 
   const granularityBadge = (g: ScheduleGranularity): string => {
     if (g === 'time') return t('common.granularity.time');
     if (g === 'period') return t('common.granularity.period');
+    if (g === 'custom') return t('common.granularity.custom');
     return t('common.granularity.date');
   };
 
   const compactHeader = route === 'poll' || route === 'new' || route === 'edit';
+  const primaryBtnTint = resolvedTheme === 'dark' ? '#f4f6f3' : '#17161b';
+  const primaryBtnColor = resolvedTheme === 'dark' ? '#14151a' : '#fefffd';
+
+  const ThemeIcon =
+    themeMode === 'system' ? Monitor : resolvedTheme === 'dark' ? Moon : Sun;
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-gradient-to-b from-[#f9fbf8]/92 via-[#f9fbf8]/72 to-transparent">
+    <header
+      className={`sticky top-0 z-40 w-full transition-colors duration-200 ${
+        hasCover
+          ? 'bg-transparent'
+          : resolvedTheme === 'dark'
+            ? 'bg-gradient-to-b from-[#0f1014]/92 via-[#0f1014]/72 to-transparent'
+            : 'bg-gradient-to-b from-[#f9fbf8]/92 via-[#f9fbf8]/72 to-transparent'
+      }`}
+    >
       <div className="mx-auto flex w-full max-w-[1060px] items-center justify-between gap-2 px-4 pt-4 pb-4 sm:gap-4 sm:px-8 sm:pt-5 sm:pb-5">
         {/* Left: Unboxed, bold norn brand title & subtitle (pointer-cursor link to Home) */}
         <a
@@ -78,7 +105,7 @@ export function TopBar({
           <NornMark
             className={
               route === 'poll'
-                ? 'h-[22px] w-[34px] shrink-0 text-[#17161b] sm:h-[30px] sm:w-[46px]'
+                ? 'h-[20px] w-[30px] shrink-0 text-[#17161b] sm:h-[30px] sm:w-[46px]'
                 : 'h-[26px] w-[40px] shrink-0 text-[#17161b] sm:h-[30px] sm:w-[46px]'
             }
           />
@@ -86,7 +113,7 @@ export function TopBar({
             <span
               className={
                 route === 'poll'
-                  ? 'text-[22px] font-bold tracking-[-0.045em] text-[#17161b] sm:text-[29px]'
+                  ? 'text-[19px] font-bold tracking-[-0.045em] text-[#17161b] sm:text-[29px]'
                   : 'text-[25px] font-bold tracking-[-0.045em] text-[#17161b] sm:text-[29px]'
               }
             >
@@ -95,8 +122,8 @@ export function TopBar({
             <span
               className={
                 route === 'poll'
-                  ? 'mt-1 hidden truncate text-[10.5px] font-medium tracking-[-0.01em] text-[#8a8d87] sm:block sm:text-[11.5px]'
-                  : 'mt-1 truncate text-[10.5px] font-medium tracking-[-0.01em] text-[#8a8d87] sm:text-[11.5px]'
+                  ? 'mt-1 hidden truncate text-[10.5px] font-medium tracking-[-0.01em] text-[#5e605c] sm:block sm:text-[11.5px]'
+                  : 'mt-1 truncate text-[10.5px] font-medium tracking-[-0.01em] text-[#5e605c] sm:text-[11.5px]'
               }
             >
               <span>{t('brand.subtitle')}</span>
@@ -105,8 +132,8 @@ export function TopBar({
           </span>
         </a>
 
-        {/* Right: Route-aware native Liquid Glass controls + Language Switcher */}
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        {/* Right: Route-aware native Liquid Glass controls + Theme + Language Switcher */}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {route === 'new' && (
             <GlassButton onClick={onGoHome}>
               <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.9} />
@@ -123,9 +150,22 @@ export function TopBar({
 
           {route !== 'home' && route !== 'legal' && items.length > 0 && (
             <GlassMenu>
-              <GlassMenuTrigger aria-label={t('topbar.listAria')}>
-                <span className="text-[13px] font-medium">{t('topbar.list')}</span>
-                <span className="text-[12px] opacity-55 tabular-nums">{items.length}</span>
+              <GlassMenuTrigger
+                aria-label={t('topbar.listAria')}
+                className={compactHeader ? 'lg-compact-mobile' : undefined}
+              >
+                <span
+                  className={
+                    compactHeader
+                      ? 'hidden text-[13px] font-medium sm:inline'
+                      : 'text-[13px] font-medium'
+                  }
+                >
+                  {t('topbar.list')}
+                </span>
+                <span className="text-[12px] font-medium opacity-70 tabular-nums sm:opacity-55">
+                  {items.length}
+                </span>
                 <ChevronDown className="h-3.5 w-3.5 opacity-60" strokeWidth={1.75} />
               </GlassMenuTrigger>
               <GlassMenuPopup
@@ -202,7 +242,7 @@ export function TopBar({
               <GlassMenuPopup
                 aria-label={t('topbar.shareUrlAria')}
                 align="end"
-                style={{ '--lg-menu-width': '244px' } as React.CSSProperties}
+                style={{ '--lg-menu-width': '262px' } as React.CSSProperties}
               >
                 <GlassMenuItem
                   icon={<Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />}
@@ -218,27 +258,81 @@ export function TopBar({
                 >
                   {t('topbar.copyResultsUrl')}
                 </GlassMenuItem>
+                {onOpenQr && (
+                  <GlassMenuItem
+                    icon={<QrCode className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                    detail={t('topbar.qrDetail')}
+                    onSelect={onOpenQr}
+                  >
+                    {t('topbar.qrTitle')}
+                  </GlassMenuItem>
+                )}
+                {isOrganizer && (
+                  <>
+                    <GlassMenuSeparator />
+                    <GlassMenuItem
+                      icon={<KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      detail={t('topbar.copyManageUrlDetail')}
+                      onSelect={() => onCopyUrl('manage')}
+                    >
+                      {t('topbar.copyManageUrl')}
+                    </GlassMenuItem>
+                  </>
+                )}
               </GlassMenuPopup>
             </GlassMenu>
           )}
 
           {route === 'poll' && (
             <GlassButton
-              tint="#17161b"
-              style={{ color: '#fefffd' }}
+              tint={primaryBtnTint}
+              style={{ color: primaryBtnColor }}
+              aria-label={t('topbar.new')}
               onClick={onCreateNew}
+              className="lg-compact-mobile"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2} />
               <span className="hidden text-[13px] font-medium sm:inline">
                 {t('topbar.new')}
               </span>
-              <span className="text-[13px] font-medium sm:hidden">
-                {t('topbar.newShort')}
-              </span>
             </GlassButton>
           )}
 
-          {/* Native Liquid Glass Language Switcher (JA / EN primary + 4 international languages) */}
+          {/* Theme Switcher (Light / Dark / System) */}
+          <GlassMenu>
+            <GlassMenuTrigger
+              aria-label={t('theme.switchAria')}
+              data-testid="theme-switcher"
+              className="lg-round"
+            >
+              <ThemeIcon className="h-3.5 w-3.5 opacity-85" strokeWidth={1.75} />
+            </GlassMenuTrigger>
+            <GlassMenuPopup
+              aria-label={t('theme.switchAria')}
+              align="end"
+              style={{ '--lg-menu-width': '176px' } as React.CSSProperties}
+            >
+              <GlassMenuHeading>{t('theme.heading')}</GlassMenuHeading>
+              {(
+                [
+                  { id: 'light', label: t('theme.light'), Icon: Sun },
+                  { id: 'dark', label: t('theme.dark'), Icon: Moon },
+                  { id: 'system', label: t('theme.system'), Icon: Monitor },
+                ] as { id: ThemeMode; label: string; Icon: typeof Sun }[]
+              ).map(({ id, label, Icon }) => (
+                <GlassMenuItem
+                  key={id}
+                  checked={themeMode === id}
+                  icon={<Icon className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  onSelect={() => setThemeMode(id)}
+                >
+                  {label}
+                </GlassMenuItem>
+              ))}
+            </GlassMenuPopup>
+          </GlassMenu>
+
+          {/* Native Liquid Glass Language Switcher */}
           <GlassMenu>
             <GlassMenuTrigger
               aria-label={t('lang.switch')}

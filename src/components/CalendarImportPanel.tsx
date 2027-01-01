@@ -29,6 +29,7 @@ import {
 } from '../lib/calendarSync';
 import { useI18n } from '../lib/i18n';
 import { parseIcsText, type ExternalCalendarEvent } from '../lib/icsParser';
+import { useTheme } from '../lib/theme';
 import type { PollEvent } from '../types';
 
 interface CalendarImportPanelProps {
@@ -63,6 +64,9 @@ export function CalendarImportPanel({
   onToast,
 }: CalendarImportPanelProps) {
   const { locale, t } = useI18n();
+  const { resolved: theme } = useTheme();
+  const primaryTint = theme === 'dark' ? '#f4f6f3' : '#17161b';
+  const primaryColor = theme === 'dark' ? '#14151a' : '#fefffd';
   const [open, setOpen] = useState(false);
   const [settledOpen, setSettledOpen] = useState(false);
   const [tab, setTab] = useState<SourceTab>('ical');
@@ -233,10 +237,10 @@ export function CalendarImportPanel({
                   <div className="flex items-center gap-2">
                     <GlassButton
                       type="button"
-                      tint="#17161b"
+                      tint={primaryTint}
                       style={
                         {
-                          color: '#fefffd',
+                          color: primaryColor,
                           width: '100%',
                           '--lg-button-height': '36px',
                         } as React.CSSProperties
@@ -466,8 +470,8 @@ export function CalendarImportPanel({
                 <div className="flex flex-wrap items-center gap-2">
                   <GlassButton
                     type="button"
-                    tint="#17161b"
-                    style={{ color: '#fefffd' }}
+                    tint={primaryTint}
+                    style={{ color: primaryColor }}
                     onClick={onAutoFillFree}
                     className="flex-1 text-[12px] font-medium"
                   >
