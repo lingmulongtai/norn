@@ -403,19 +403,54 @@ export function CoverPicker({ value, credit, onChange, onToast }: CoverPickerPro
             </div>
           )}
 
-          {/* Provider / Attribution note */}
+          {/* Provider / Attribution note (Unsplash-guideline compliant links) */}
           {provider && results.length > 0 && (
-            <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#8a8d87]">
-              <span>{t('cover.searchProvider', { provider: providerDisplayName(provider) })}</span>
-              {stockActive && credit && (
-                <a
-                  href={credit.authorUrl || credit.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="truncate underline decoration-current/40 underline-offset-2 hover:text-[#17161b]"
-                >
-                  {credit.author}
-                </a>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] text-[#8a8d87]">
+              {stockActive && credit ? (
+                <span>
+                  Photo by{' '}
+                  {credit.authorUrl ? (
+                    <a
+                      href={credit.authorUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline decoration-current/40 underline-offset-2 hover:text-[#17161b]"
+                    >
+                      {credit.author}
+                    </a>
+                  ) : (
+                    credit.author
+                  )}{' '}
+                  on{' '}
+                  <a
+                    href={credit.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline decoration-current/40 underline-offset-2 hover:text-[#17161b]"
+                  >
+                    {credit.sourceLabel || providerDisplayName(provider)}
+                  </a>
+                </span>
+              ) : (
+                <span>
+                  Photos on{' '}
+                  <a
+                    href={
+                      provider === 'unsplash'
+                        ? 'https://unsplash.com/?utm_source=norn&utm_medium=referral'
+                        : provider === 'pexels'
+                          ? 'https://www.pexels.com/'
+                          : provider === 'openverse'
+                            ? 'https://openverse.org/'
+                            : 'https://commons.wikimedia.org/'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline decoration-current/40 underline-offset-2 hover:text-[#17161b]"
+                  >
+                    {providerDisplayName(provider)}
+                  </a>
+                </span>
               )}
             </div>
           )}
