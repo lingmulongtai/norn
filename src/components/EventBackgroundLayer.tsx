@@ -8,10 +8,10 @@ interface EventBackgroundLayerProps {
 }
 
 /**
- * Full-bleed raw event background layer.
- * Renders the photograph untouched (zero milky veil / zero full-page blur) so colors and
- * contrast stay vivid; only a pure transparent top-edge progressive blur softens scrolled
- * content behind the sticky header.
+ * Full-bleed crisp event background layer.
+ * Keeps the photograph raw and unwashed across the viewport (no full-screen milky veil),
+ * with only a smooth extended top header gradient + progressive blur so the unboxed brand
+ * title and header controls stay crisp over any dark or bright photo.
  */
 export function EventBackgroundLayer({ coverImage }: EventBackgroundLayerProps) {
   const { resolved } = useTheme();
@@ -51,9 +51,20 @@ export function EventBackgroundLayer({ coverImage }: EventBackgroundLayerProps) 
         />
       ) : null}
 
-      {/* Top-only pure progressive blur right behind the sticky header (no white/milky wash) */}
+      {/* Top-only smooth extended gradient scrim for crisp unboxed header readability */}
       <div
-        className="absolute inset-x-0 top-0 h-[96px]"
+        className="absolute inset-x-0 top-0 h-[220px] transition-colors duration-300"
+        style={{
+          background:
+            resolved === 'dark'
+              ? 'linear-gradient(180deg, rgba(14, 15, 20, 0.88) 0%, rgba(14, 15, 20, 0.64) 36%, rgba(14, 15, 20, 0.24) 70%, rgba(14, 15, 20, 0) 100%)'
+              : 'linear-gradient(180deg, rgba(249, 251, 248, 0.9) 0%, rgba(249, 251, 248, 0.68) 36%, rgba(249, 251, 248, 0.26) 70%, rgba(249, 251, 248, 0) 100%)',
+        }}
+      />
+
+      {/* Top-only masked progressive blur right behind the header */}
+      <div
+        className="absolute inset-x-0 top-0 h-[144px]"
         style={{
           backdropFilter: 'blur(12px)',
           WebkitBackdropFilter: 'blur(12px)',
