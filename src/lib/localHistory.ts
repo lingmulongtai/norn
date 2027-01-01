@@ -1,6 +1,7 @@
 export interface SavedIdentity {
   responseId: string;
   name: string;
+  editToken?: string;
   updatedAt: string;
 }
 
@@ -17,16 +18,35 @@ export interface TrackedEventEntry {
 
 const IDENTITY_PREFIX = 'norn_my_resp_v1:';
 const TRACKED_EVENTS_KEY = 'norn_my_events_v1';
+const LAST_NAME_KEY = 'norn_last_name_v1';
+
+export function getLastDisplayName(): string {
+  try {
+    return window.localStorage.getItem(LAST_NAME_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setLastDisplayName(name: string): void {
+  try {
+    const trimmed = name.trim().slice(0, 32);
+    if (trimmed) window.localStorage.setItem(LAST_NAME_KEY, trimmed);
+  } catch {
+    // ignore
+  }
+}
 
 export function getSavedIdentity(eventId: string): SavedIdentity | null {
   try {
     const raw = window.localStorage.getItem(`${IDENTITY_PREFIX}${eventId}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedIdentity>;
-    if (parsed.responseId && parsed.name) {
+    if (parsed.responseId && (parsed.name || parsed.editToken)) {
       return {
         responseId: parsed.responseId,
-        name: parsed.name,
+        name: parsed.name ?? '',
+        editToken: parsed.editToken,
         updatedAt: parsed.updatedAt ?? '',
       };
     }
@@ -38,7 +58,15 @@ export function getSavedIdentity(eventId: string): SavedIdentity | null {
 
 export function setSavedIdentity(eventId: string, identity: SavedIdentity): void {
   try {
-    window.localStorage.setItem(`${IDENTITY_PREFIX}${eventId}`, JSON.stringify(identity));
+    const existing = getSavedIdentity(eventId);
+    const merged: SavedIdentity = {
+      responseId: identity.responseId,
+      name: identity.name || existing?.name || '',
+      editToken: identity.editToken ?? (existing?.responseId === identity.responseId ? existing.editToken : undefined),
+      updatedAt: identity.updatedAt,
+    };
+    window.localStorage.setItem(`${IDENTITY_PREFIX}${eventId}`, JSON.stringify(merged));
+    if (merged.name) setLastDisplayName(merged.name);
   } catch {
     // ignore storage quota errors
   }
@@ -60,7 +88,11 @@ function readAllTracked(): TrackedEventEntry[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (item): item is TrackedEventEntry =>
-        Boolean(item && typeof item.id === 'string' && (item.role === 'creator' || item.role === 'participant')),
+        Boolean(
+          item &&
+            typeof item.id === 'string' &&
+            (item.role === 'creator' || item.role === 'participant'),
+        ),
     );
   } catch {
     return [];
@@ -99,6 +131,11 @@ export function trackCreatedEvent(id: string, creatorToken: string): void {
   writeAllTracked(list);
 }
 
+/** Claim organizer role on another device via shareable #manage=<token> link */
+export function claimCreatorAccess(id: string, creatorToken: string): void {
+  trackCreatedEvent(id, creatorToken);
+}
+
 export function trackVisitedEvent(id: string): void {
   const now = new Date().toISOString();
   const list = readAllTracked();
@@ -133,7 +170,10 @@ export function removeTrackedEvent(id: string): void {
   clearSavedIdentity(id);
 }
 
-export function pruneMissingTrackedEvents(requestedIds: string[], existingIds: Set<string>): void {
+export function pruneMissingTrackedEvents(
+  requestedIds: string[],
+  existingIds: Set<string>,
+): void {
   const missing = new Set(requestedIds.filter((id) => !existingIds.has(id)));
   if (missing.size === 0) return;
   const list = readAllTracked().filter((e) => !missing.has(e.id));

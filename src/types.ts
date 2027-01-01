@@ -1,11 +1,20 @@
-export type ScheduleGranularity = 'date' | 'period' | 'time';
+export type ScheduleGranularity = 'date' | 'period' | 'time' | 'custom';
 export type Availability = 'ok' | 'maybe';
+export type ResultsVisibility = 'public' | 'anonymous' | 'organizer_only';
 
 export interface PeriodOption {
   id: string;
   label: string;
   start?: string; // HH:MM
   end?: string;   // HH:MM
+}
+
+export interface CustomSlotOption {
+  id: string;
+  date: string;   // YYYY-MM-DD
+  start?: string; // HH:MM
+  end?: string;   // HH:MM
+  label?: string; // Optional short note e.g. "1次会"
 }
 
 export interface TimeConfig {
@@ -15,6 +24,8 @@ export interface TimeConfig {
   stepMinutes: 30 | 60 | 120;
   /** Used when granularity === 'period' */
   periods: PeriodOption[];
+  /** Used when granularity === 'custom' */
+  customSlots?: CustomSlotOption[];
 }
 
 export interface PollResponse {
@@ -26,9 +37,17 @@ export interface PollResponse {
    * - date:   "YYYY-MM-DD"
    * - time:   "YYYY-MM-DDTHH:MM"
    * - period: "YYYY-MM-DD@<periodId>"
+   * - custom: "YYYY-MM-DD#<customSlotId>"
+   * Empty object {} represents "none of the dates work" (unavailable all).
    */
   marks: Record<string, Availability>;
   updatedAt: string;
+  /** True when the respondent set a personal passcode for cross-device editing */
+  hasPasscode?: boolean;
+  /** True when this response belongs to the current viewer (matched via editToken) */
+  isMine?: boolean;
+  /** True when name/comment were anonymized for this viewer */
+  anonymized?: boolean;
 }
 
 export interface PollEvent {
@@ -41,14 +60,26 @@ export interface PollEvent {
   candidateDates: string[];
   /** Initial month to display (YYYY-MM) */
   defaultMonth: string;
+  /** IANA timezone the event times are authored in (e.g. "Asia/Tokyo") */
+  timeZone: string;
   allowMaybe: boolean;
-  deadline: string | null; // YYYY-MM-DD
+  deadline: string | null; // YYYY-MM-DD or YYYY-MM-DDTHH:MM
   closed: boolean;
   /** Decided date or slot key, or merged time range "YYYY-MM-DDTHH:MM~HH:MM" */
   decidedSlot: string | null;
+  resultsVisibility: ResultsVisibility;
+  allowMultipleResponses: boolean;
+  /** Cover background: null | "preset:<id>" | "/api/covers/<id>" */
+  coverImage: string | null;
   hasPasscode: boolean;
   createdAt: string;
   responses: PollResponse[];
+  /** Total response count (accurate even when responses are hidden in organizer_only mode) */
+  responseCount: number;
+  /** True if the current request authenticated as organizer (via creatorToken or passcode) */
+  isOrganizer?: boolean;
+  /** True if responses were redacted from this viewer due to organizer_only visibility */
+  resultsRestricted?: boolean;
 }
 
 export interface PollSummary {
@@ -56,12 +87,16 @@ export interface PollSummary {
   title: string;
   granularity: ScheduleGranularity;
   defaultMonth: string;
+  timeZone: string;
   candidateCount: number;
   dateRangeStart: string | null;
   dateRangeEnd: string | null;
   responseCount: number;
   closed: boolean;
   decidedSlot: string | null;
+  deadline: string | null;
+  resultsVisibility: ResultsVisibility;
+  coverImage: string | null;
   createdAt: string;
 }
 
@@ -84,7 +119,7 @@ export interface CandidateBlock {
   date: string;
   /** All underlying slot keys covered by this block */
   slotKeys: string[];
-  /** Human-readable Japanese label e.g. "3/14 (日) 13:00〜16:00" */
+  /** Human-readable localized label e.g. "3/14 (日) 13:00〜16:00" */
   label: string;
   shortTimeLabel?: string;
   startMinute?: number;
@@ -114,4 +149,5 @@ export const DEFAULT_TIME_CONFIG: TimeConfig = {
   endMinute: 21 * 60,
   stepMinutes: 60,
   periods: DEFAULT_PERIODS,
+  customSlots: [],
 };

@@ -1,5 +1,6 @@
+import { checkRateLimit, getClientIp } from '../../server/rateLimit.js';
 import { createEvent, listEventsByIds } from '../../server/store.js';
-import type { ScheduleGranularity, TimeConfig } from '../../src/types.js';
+import type { ResultsVisibility, ScheduleGranularity, TimeConfig } from '../../src/types.js';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -23,6 +24,12 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   try {
+    const ip = getClientIp(request.headers);
+    const rl = checkRateLimit(`create:${ip}`, 25, 10 * 60 * 1000);
+    if (!rl.ok) {
+      return json({ error: '作成回数の上限に達しました。少し時間をおいてお試しください。' }, 429);
+    }
+
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const created = await createEvent({
       title: String(body.title ?? ''),
@@ -34,9 +41,17 @@ export async function POST(request: Request): Promise<Response> {
           : undefined,
       candidateDates: Array.isArray(body.candidateDates) ? body.candidateDates.map(String) : [],
       defaultMonth: String(body.defaultMonth ?? new Date().toISOString().slice(0, 7)),
+      timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
       allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : true,
       deadline:
         body.deadline === null || typeof body.deadline === 'string' ? body.deadline : null,
+      resultsVisibility: body.resultsVisibility as ResultsVisibility | undefined,
+      allowMultipleResponses:
+        typeof body.allowMultipleResponses === 'boolean' ? body.allowMultipleResponses : true,
+      coverImage:
+        body.coverImage === null || typeof body.coverImage === 'string'
+          ? body.coverImage
+          : null,
       passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
     });
     return json(created, 201);

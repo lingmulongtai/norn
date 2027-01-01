@@ -1,5 +1,5 @@
 import { deleteEvent, getEvent, updateEvent } from '../../../server/store.js';
-import type { ScheduleGranularity, TimeConfig } from '../../../src/types.js';
+import type { ResultsVisibility, ScheduleGranularity, TimeConfig } from '../../../src/types.js';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -21,7 +21,12 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const id = getId(request);
     if (!id) return json({ error: 'Invalid event id' }, 400);
-    const ev = await getEvent(id);
+    const ev = await getEvent(id, {
+      creatorToken: request.headers.get('x-creator-token') ?? undefined,
+      passcode: request.headers.get('x-organizer-passcode') ?? undefined,
+      editToken: request.headers.get('x-edit-token') ?? undefined,
+      responseId: request.headers.get('x-response-id') ?? undefined,
+    });
     if (!ev) return json({ error: 'イベントが見つかりません' }, 404);
     return json({ event: ev }, 200);
   } catch (err) {
@@ -47,6 +52,7 @@ export async function PATCH(request: Request): Promise<Response> {
         ? body.candidateDates.map(String)
         : undefined,
       defaultMonth: typeof body.defaultMonth === 'string' ? body.defaultMonth : undefined,
+      timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
       allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : undefined,
       deadline:
         body.deadline === null || typeof body.deadline === 'string' ? body.deadline : undefined,
@@ -55,11 +61,22 @@ export async function PATCH(request: Request): Promise<Response> {
         body.decidedSlot === null || typeof body.decidedSlot === 'string'
           ? body.decidedSlot
           : undefined,
+      resultsVisibility: body.resultsVisibility as ResultsVisibility | undefined,
+      allowMultipleResponses:
+        typeof body.allowMultipleResponses === 'boolean'
+          ? body.allowMultipleResponses
+          : undefined,
+      coverImage:
+        body.coverImage === null || typeof body.coverImage === 'string'
+          ? body.coverImage
+          : undefined,
       passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
       creatorToken:
         typeof body.creatorToken === 'string' ? body.creatorToken : creatorTokenHeader,
     });
-    if ('error' in result) return json({ error: result.error }, result.status);
+    if ('error' in result) {
+      return json({ error: result.error, code: result.code }, result.status);
+    }
     return json(result, 200);
   } catch (err) {
     return json({ error: err instanceof Error ? err.message : 'Failed to update event' }, 500);

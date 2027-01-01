@@ -3,9 +3,28 @@ import type {
   PollEvent,
   PollResponse,
   PollSummary,
+  ResultsVisibility,
   ScheduleGranularity,
   TimeConfig,
 } from '../types';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  existingResponseId?: string;
+
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    existingResponseId?: string,
+  ) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.existingResponseId = existingResponseId;
+  }
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -15,9 +34,18 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as T & {
+    error?: string;
+    code?: string;
+    existingResponseId?: string;
+  };
   if (!res.ok) {
-    throw new Error(data.error ?? `Request failed (${res.status})`);
+    throw new ApiError(
+      data.error ?? `Request failed (${res.status})`,
+      res.status,
+      data.code,
+      data.existingResponseId,
+    );
   }
   return data;
 }
@@ -29,8 +57,25 @@ export async function fetchEventsByIds(ids: string[]): Promise<PollSummary[]> {
   return data.events;
 }
 
-export async function fetchEvent(id: string): Promise<PollEvent> {
-  const data = await requestJson<{ event: PollEvent }>(`/api/events/${encodeURIComponent(id)}`);
+export async function fetchEvent(
+  id: string,
+  auth?: {
+    creatorToken?: string;
+    organizerPasscode?: string;
+    editToken?: string;
+    responseId?: string;
+  },
+): Promise<PollEvent> {
+  const headers: Record<string, string> = {};
+  if (auth?.creatorToken) headers['X-Creator-Token'] = auth.creatorToken;
+  if (auth?.organizerPasscode) headers['X-Organizer-Passcode'] = auth.organizerPasscode;
+  if (auth?.editToken) headers['X-Edit-Token'] = auth.editToken;
+  if (auth?.responseId) headers['X-Response-Id'] = auth.responseId;
+
+  const data = await requestJson<{ event: PollEvent }>(
+    `/api/events/${encodeURIComponent(id)}`,
+    { headers },
+  );
   return data.event;
 }
 
@@ -41,8 +86,12 @@ export async function createEventApi(payload: {
   timeConfig: TimeConfig;
   candidateDates: string[];
   defaultMonth: string;
+  timeZone: string;
   allowMaybe: boolean;
   deadline: string | null;
+  resultsVisibility: ResultsVisibility;
+  allowMultipleResponses: boolean;
+  coverImage: string | null;
   passcode?: string;
 }): Promise<{ event: PollEvent; creatorToken: string }> {
   return requestJson<{ event: PollEvent; creatorToken: string }>('/api/events', {
@@ -72,12 +121,22 @@ export async function submitResponseApi(
     name: string;
     comment: string;
     marks: Record<string, Availability>;
+    editToken?: string;
+    responsePasscode?: string;
+    newResponsePasscode?: string;
+    allowDuplicateName?: boolean;
+    creatorToken?: string;
+    organizerPasscode?: string;
   },
-): Promise<{ event: PollEvent; response: PollResponse }> {
-  return requestJson<{ event: PollEvent; response: PollResponse }>(
+): Promise<{ event: PollEvent; response: PollResponse; editToken?: string }> {
+  const headers: Record<string, string> = {};
+  if (payload.creatorToken) headers['X-Creator-Token'] = payload.creatorToken;
+  if (payload.editToken) headers['X-Edit-Token'] = payload.editToken;
+  return requestJson<{ event: PollEvent; response: PollResponse; editToken?: string }>(
     `/api/events/${encodeURIComponent(eventId)}/responses`,
     {
       method: 'POST',
+      headers,
       body: JSON.stringify(payload),
     },
   );
@@ -86,11 +145,22 @@ export async function submitResponseApi(
 export async function deleteResponseApi(
   eventId: string,
   responseId: string,
+  auth?: {
+    editToken?: string;
+    responsePasscode?: string;
+    creatorToken?: string;
+    organizerPasscode?: string;
+  },
 ): Promise<{ event: PollEvent }> {
+  const headers: Record<string, string> = {};
+  if (auth?.creatorToken) headers['X-Creator-Token'] = auth.creatorToken;
+  if (auth?.editToken) headers['X-Edit-Token'] = auth.editToken;
   return requestJson<{ event: PollEvent }>(
     `/api/events/${encodeURIComponent(eventId)}/responses/${encodeURIComponent(responseId)}`,
     {
       method: 'DELETE',
+      headers,
+      body: JSON.stringify(auth ?? {}),
     },
   );
 }
@@ -104,10 +174,14 @@ export async function updateEventApi(
     timeConfig?: TimeConfig;
     candidateDates?: string[];
     defaultMonth?: string;
+    timeZone?: string;
     allowMaybe?: boolean;
     deadline?: string | null;
     closed?: boolean;
     decidedSlot?: string | null;
+    resultsVisibility?: ResultsVisibility;
+    allowMultipleResponses?: boolean;
+    coverImage?: string | null;
     passcode?: string;
     creatorToken?: string;
   },
@@ -116,5 +190,14 @@ export async function updateEventApi(
     method: 'PATCH',
     headers: payload.creatorToken ? { 'X-Creator-Token': payload.creatorToken } : undefined,
     body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadCoverImageApi(
+  dataUrl: string,
+): Promise<{ url: string; id: string }> {
+  return requestJson<{ url: string; id: string }>('/api/covers', {
+    method: 'POST',
+    body: JSON.stringify({ dataUrl }),
   });
 }

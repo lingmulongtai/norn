@@ -1,21 +1,38 @@
-import { get as blobGet, put as blobPut } from '@vercel/blob';
+import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
+import { get as blobGet } from '@vercel/blob';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import {
   DEFAULT_PERIODS,
   DEFAULT_TIME_CONFIG,
   type Availability,
+  type CustomSlotOption,
   type PollEvent,
   type PollResponse,
   type PollSummary,
+  type ResultsVisibility,
   type ScheduleGranularity,
   type TimeConfig,
 } from '../src/types.js';
+import { isValidCoverId } from './coverStore.js';
 
-interface StoredPollEvent extends Omit<PollEvent, 'hasPasscode'> {
+interface StoredPollResponse extends Omit<PollResponse, 'hasPasscode' | 'isMine' | 'anonymized'> {
+  editTokenHash?: string | null;
+  passcodeHash?: string | null;
+  createdAt?: string;
+}
+
+interface StoredPollEvent
+  extends Omit<
+    PollEvent,
+    'hasPasscode' | 'responses' | 'responseCount' | 'isOrganizer' | 'resultsRestricted'
+  > {
   passcodeHash: string | null;
   creatorTokenHash?: string | null;
+  responses: StoredPollResponse[];
 }
 
 interface StoreFile {
@@ -23,19 +40,45 @@ interface StoreFile {
   events: Record<string, StoredPollEvent>;
 }
 
-const STORE_VERSION = 4;
-const BLOB_PATH = 'norn/store.json';
+export interface ViewerAuth {
+  creatorToken?: string;
+  passcode?: string;
+  editToken?: string;
+  responseId?: string;
+}
+
+const STORE_VERSION = 5;
+const LEGACY_BLOB_PATH = 'norn/store.json';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 
-function useVercelBlob(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const DEADLINE_RE = /^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d)?$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const COVER_PRESET_RE = /^preset:[a-z0-9-]{2,32}$/;
+
+function getDatabaseUrl(): string | null {
+  const url = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
+  return url || null;
 }
 
-const DEADLINE_RE = /^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d)?$/;
+let cachedSql: NeonQueryFunction<false, false> | null = null;
+let initPromise: Promise<void> | null = null;
+
+function getSql(): NeonQueryFunction<false, false> {
+  if (!cachedSql) {
+    const url = getDatabaseUrl();
+    if (!url) throw new Error('DATABASE_URL is not configured');
+    cachedSql = neon(url);
+  }
+  return cachedSql;
+}
 
 function hashSecret(namespace: string, secret: string): string {
-  return crypto.createHash('sha256').update(`norn-${namespace}:${secret.trim()}`).digest('hex');
+  return crypto
+    .createHash('sha256')
+    .update(`norn-${namespace}:${secret.trim()}`)
+    .digest('hex');
 }
 
 function hashPasscode(code: string): string {
@@ -46,47 +89,474 @@ function hashCreatorToken(token: string): string {
   return hashSecret('creator-v1', token);
 }
 
-function createEmptyStore(): StoreFile {
+function hashEditToken(token: string): string {
+  return hashSecret('resp-edit-v1', token);
+}
+
+function hashResponsePasscode(code: string): string {
+  return hashSecret('resp-pass-v1', code);
+}
+
+function sanitizeTimeZone(raw?: string | null): string {
+  const candidate = (raw ?? '').trim();
+  if (!candidate || candidate.length > 64) return 'Asia/Tokyo';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate }).format(new Date());
+    return candidate;
+  } catch {
+    return 'Asia/Tokyo';
+  }
+}
+
+function sanitizeVisibility(raw?: string | null): ResultsVisibility {
+  if (raw === 'anonymous' || raw === 'organizer_only') return raw;
+  return 'public';
+}
+
+function sanitizeCoverImage(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (COVER_PRESET_RE.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/api/covers/')) {
+    const id = trimmed.slice('/api/covers/'.length);
+    if (isValidCoverId(id)) return `/api/covers/${id}`;
+  }
+  return null;
+}
+
+function sanitizeTimeConfig(
+  raw: Partial<TimeConfig> | undefined,
+  fallback: TimeConfig = DEFAULT_TIME_CONFIG,
+): TimeConfig {
+  const stepRaw = raw?.stepMinutes;
+  const stepMinutes: 30 | 60 | 120 =
+    stepRaw === 30 || stepRaw === 60 || stepRaw === 120
+      ? stepRaw
+      : fallback.stepMinutes;
+  const startMinute =
+    raw?.startMinute !== undefined
+      ? Math.max(0, Math.min(22 * 60, Number(raw.startMinute)))
+      : fallback.startMinute;
+  const endMinute =
+    raw?.endMinute !== undefined
+      ? Math.max(startMinute + stepMinutes, Math.min(24 * 60, Number(raw.endMinute)))
+      : Math.max(startMinute + stepMinutes, fallback.endMinute);
+
+  const periods =
+    Array.isArray(raw?.periods) && raw.periods.length > 0
+      ? raw.periods.slice(0, 8).map((p, idx) => ({
+          id:
+            String(p.id || `p${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '') ||
+            `p${idx + 1}`,
+          label: String(p.label || `枠${idx + 1}`).trim().slice(0, 20),
+          start: p.start && HHMM_RE.test(p.start) ? p.start : undefined,
+          end: p.end && HHMM_RE.test(p.end) ? p.end : undefined,
+        }))
+      : fallback.periods.length > 0
+        ? fallback.periods
+        : DEFAULT_PERIODS;
+
+  const customSlots: CustomSlotOption[] = Array.isArray(raw?.customSlots)
+    ? raw.customSlots
+        .filter((s) => s && typeof s.date === 'string' && ISO_DATE_RE.test(s.date))
+        .slice(0, 60)
+        .map((s, idx) => ({
+          id:
+            String(s.id || `c${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '') ||
+            `c${idx + 1}`,
+          date: s.date,
+          start: s.start && HHMM_RE.test(s.start) ? s.start : undefined,
+          end: s.end && HHMM_RE.test(s.end) ? s.end : undefined,
+          label: typeof s.label === 'string' ? s.label.trim().slice(0, 32) || undefined : undefined,
+        }))
+    : (fallback.customSlots ?? []);
+
   return {
-    version: STORE_VERSION,
-    events: {},
+    startMinute,
+    endMinute,
+    stepMinutes,
+    periods,
+    customSlots,
   };
 }
 
-function normalizeEvent(raw: StoredPollEvent & { decidedDate?: string | null }): StoredPollEvent {
+/**
+ * Evaluate deadline in the event's authored timezone so server-side closure matches
+ * the organizer's intended cutoff regardless of server UTC timezone.
+ */
+export function isDeadlinePassed(deadline: string | null, timeZone: string): boolean {
+  if (!deadline) return false;
+  const tz = sanitizeTimeZone(timeZone);
+  try {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+    const curDate = `${get('year')}-${get('month')}-${get('day')}`;
+    const rawHour = get('hour');
+    const curHour = rawHour === '24' ? '00' : rawHour;
+    const curDateTime = `${curDate}T${curHour}:${get('minute')}`;
+
+    if (deadline.length >= 16 && deadline[10] === 'T') {
+      return curDateTime > deadline.slice(0, 16);
+    }
+    return curDate > deadline.slice(0, 10);
+  } catch {
+    return false;
+  }
+}
+
+function normalizeEvent(
+  raw: StoredPollEvent & { decidedDate?: string | null },
+): StoredPollEvent {
   return {
     ...raw,
-    granularity: raw.granularity ?? 'date',
-    timeConfig: raw.timeConfig ?? DEFAULT_TIME_CONFIG,
+    granularity:
+      raw.granularity === 'time' ||
+      raw.granularity === 'period' ||
+      raw.granularity === 'custom'
+        ? raw.granularity
+        : 'date',
+    timeConfig: sanitizeTimeConfig(raw.timeConfig, DEFAULT_TIME_CONFIG),
+    timeZone: sanitizeTimeZone(raw.timeZone),
     allowMaybe: raw.allowMaybe ?? true,
     deadline: raw.deadline ?? null,
     decidedSlot: raw.decidedSlot ?? raw.decidedDate ?? null,
+    resultsVisibility: sanitizeVisibility(raw.resultsVisibility),
+    allowMultipleResponses: raw.allowMultipleResponses ?? true,
+    coverImage: sanitizeCoverImage(raw.coverImage),
+    responses: Array.isArray(raw.responses) ? raw.responses : [],
   };
 }
 
-async function readStore(): Promise<StoreFile> {
-  if (useVercelBlob()) {
-    try {
-      const result = await blobGet(BLOB_PATH, { access: 'private', useCache: false });
-      if (result && result.statusCode === 200) {
-        const text = await new Response(result.stream).text();
-        const parsed = JSON.parse(text) as StoreFile;
-        if (parsed && parsed.events) {
-          for (const [id, ev] of Object.entries(parsed.events)) {
-            parsed.events[id] = normalizeEvent(ev);
-          }
-          return parsed;
-        }
-      }
-    } catch {
-      // Fall through to seed on missing/uninitialized blob
-    }
-    const empty = createEmptyStore();
-    await writeStore(empty);
-    return empty;
+function isOrganizerAuth(ev: StoredPollEvent, auth?: ViewerAuth): boolean {
+  if (!auth) return false;
+  const tokenOk = Boolean(
+    ev.creatorTokenHash &&
+      auth.creatorToken &&
+      hashCreatorToken(auth.creatorToken) === ev.creatorTokenHash,
+  );
+  const passcodeOk = Boolean(
+    ev.passcodeHash && auth.passcode && hashPasscode(auth.passcode) === ev.passcodeHash,
+  );
+  return tokenOk || passcodeOk;
+}
+
+function matchesResponseOwner(resp: StoredPollResponse, auth?: ViewerAuth): boolean {
+  if (!auth) return false;
+  if (
+    auth.editToken &&
+    resp.editTokenHash &&
+    hashEditToken(auth.editToken) === resp.editTokenHash
+  ) {
+    return true;
+  }
+  if (auth.responseId && auth.responseId === resp.id && !resp.editTokenHash) {
+    return true;
+  }
+  return false;
+}
+
+function toPublicEvent(ev: StoredPollEvent, auth?: ViewerAuth): PollEvent {
+  const { passcodeHash, creatorTokenHash: _cth, responses: rawResponses, ...rest } = ev;
+  const organizer = isOrganizerAuth(ev, auth);
+  const responseCount = rawResponses.length;
+
+  let publicResponses: PollResponse[] = [];
+  let resultsRestricted = false;
+
+  if (organizer || ev.resultsVisibility === 'public') {
+    publicResponses = rawResponses.map((r) => ({
+      id: r.id,
+      name: r.name,
+      comment: r.comment,
+      marks: r.marks,
+      updatedAt: r.updatedAt,
+      hasPasscode: Boolean(r.passcodeHash),
+      isMine: matchesResponseOwner(r, auth),
+      anonymized: false,
+    }));
+  } else if (ev.resultsVisibility === 'anonymous') {
+    publicResponses = rawResponses.map((r, idx) => {
+      const mine = matchesResponseOwner(r, auth);
+      return {
+        id: r.id,
+        name: mine ? r.name : `#${idx + 1}`,
+        comment: mine ? r.comment : '',
+        marks: r.marks,
+        updatedAt: r.updatedAt,
+        hasPasscode: Boolean(r.passcodeHash),
+        isMine: mine,
+        anonymized: !mine,
+      };
+    });
+  } else {
+    // organizer_only: participants only receive their own response (if authenticated via editToken)
+    resultsRestricted = true;
+    publicResponses = rawResponses
+      .filter((r) => matchesResponseOwner(r, auth))
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        comment: r.comment,
+        marks: r.marks,
+        updatedAt: r.updatedAt,
+        hasPasscode: Boolean(r.passcodeHash),
+        isMine: true,
+        anonymized: false,
+      }));
   }
 
-  // Local filesystem store for development
+  return {
+    ...rest,
+    hasPasscode: Boolean(passcodeHash),
+    responses: publicResponses,
+    responseCount,
+    isOrganizer: organizer,
+    resultsRestricted,
+  };
+}
+
+function toSummary(e: StoredPollEvent, responseCountOverride?: number): PollSummary {
+  const dates =
+    e.granularity === 'custom' && e.timeConfig.customSlots?.length
+      ? Array.from(new Set(e.timeConfig.customSlots.map((s) => s.date))).sort()
+      : [...e.candidateDates].sort();
+  return {
+    id: e.id,
+    title: e.title,
+    granularity: e.granularity,
+    defaultMonth: e.defaultMonth,
+    timeZone: e.timeZone,
+    candidateCount:
+      e.granularity === 'custom'
+        ? (e.timeConfig.customSlots?.length ?? dates.length)
+        : dates.length,
+    dateRangeStart: dates[0] ?? null,
+    dateRangeEnd: dates[dates.length - 1] ?? null,
+    responseCount: responseCountOverride ?? e.responses.length,
+    closed: e.closed || isDeadlinePassed(e.deadline, e.timeZone),
+    decidedSlot: e.decidedSlot,
+    deadline: e.deadline,
+    resultsVisibility: e.resultsVisibility,
+    coverImage: e.coverImage,
+    createdAt: e.createdAt,
+  };
+}
+
+// ============================================================================
+// Neon Postgres initialization + one-time legacy Blob migration
+// ============================================================================
+
+async function ensurePostgresSchema(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      const sql = getSql();
+      await sql`
+        CREATE TABLE IF NOT EXISTS norn_meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS norn_events (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          granularity TEXT NOT NULL DEFAULT 'date',
+          time_config JSONB NOT NULL,
+          candidate_dates JSONB NOT NULL DEFAULT '[]'::jsonb,
+          default_month TEXT NOT NULL,
+          time_zone TEXT NOT NULL DEFAULT 'Asia/Tokyo',
+          allow_maybe BOOLEAN NOT NULL DEFAULT TRUE,
+          deadline TEXT,
+          closed BOOLEAN NOT NULL DEFAULT FALSE,
+          decided_slot TEXT,
+          results_visibility TEXT NOT NULL DEFAULT 'public',
+          allow_multiple_responses BOOLEAN NOT NULL DEFAULT TRUE,
+          cover_image TEXT,
+          passcode_hash TEXT,
+          creator_token_hash TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS norn_responses (
+          id TEXT PRIMARY KEY,
+          event_id TEXT NOT NULL REFERENCES norn_events(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          comment TEXT NOT NULL DEFAULT '',
+          marks JSONB NOT NULL DEFAULT '{}'::jsonb,
+          edit_token_hash TEXT,
+          passcode_hash TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_norn_responses_event_id
+        ON norn_responses(event_id, created_at)
+      `;
+
+      // Safe one-time migration of any legacy events stored in Vercel Blob norn/store.json
+      if (process.env.BLOB_READ_WRITE_TOKEN) {
+        const metaRows = await sql`
+          SELECT value FROM norn_meta WHERE key = 'blob_migrated_v1'
+        `;
+        if (metaRows.length === 0) {
+          try {
+            const result = await blobGet(LEGACY_BLOB_PATH, {
+              access: 'private',
+              useCache: false,
+            });
+            if (result && result.statusCode === 200) {
+              const text = await new Response(result.stream).text();
+              const parsed = JSON.parse(text) as StoreFile;
+              if (parsed?.events) {
+                for (const rawEv of Object.values(parsed.events)) {
+                  const ev = normalizeEvent(rawEv);
+                  await sql`
+                    INSERT INTO norn_events (
+                      id, title, description, granularity, time_config, candidate_dates,
+                      default_month, time_zone, allow_maybe, deadline, closed, decided_slot,
+                      results_visibility, allow_multiple_responses, cover_image,
+                      passcode_hash, creator_token_hash, created_at, updated_at
+                    ) VALUES (
+                      ${ev.id}, ${ev.title}, ${ev.description}, ${ev.granularity},
+                      ${JSON.stringify(ev.timeConfig)}::jsonb,
+                      ${JSON.stringify(ev.candidateDates)}::jsonb,
+                      ${ev.defaultMonth}, ${ev.timeZone}, ${ev.allowMaybe}, ${ev.deadline},
+                      ${ev.closed}, ${ev.decidedSlot}, ${ev.resultsVisibility},
+                      ${ev.allowMultipleResponses}, ${ev.coverImage},
+                      ${ev.passcodeHash}, ${ev.creatorTokenHash ?? null},
+                      ${ev.createdAt}::timestamptz, ${ev.createdAt}::timestamptz
+                    )
+                    ON CONFLICT (id) DO NOTHING
+                  `;
+                  for (const r of ev.responses) {
+                    await sql`
+                      INSERT INTO norn_responses (
+                        id, event_id, name, comment, marks, edit_token_hash, passcode_hash,
+                        created_at, updated_at
+                      ) VALUES (
+                        ${r.id}, ${ev.id}, ${r.name}, ${r.comment},
+                        ${JSON.stringify(r.marks ?? {})}::jsonb,
+                        ${r.editTokenHash ?? null}, ${r.passcodeHash ?? null},
+                        ${r.createdAt ?? r.updatedAt}::timestamptz,
+                        ${r.updatedAt}::timestamptz
+                      )
+                      ON CONFLICT (id) DO NOTHING
+                    `;
+                  }
+                }
+              }
+            }
+          } catch {
+            // No legacy blob present or unreadable — continue cleanly
+          }
+          await sql`
+            INSERT INTO norn_meta (key, value)
+            VALUES ('blob_migrated_v1', 'done')
+            ON CONFLICT (key) DO NOTHING
+          `;
+        }
+      }
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  await initPromise;
+}
+
+function rowToStoredEvent(
+  row: Record<string, unknown>,
+  responses: StoredPollResponse[],
+): StoredPollEvent {
+  return normalizeEvent({
+    id: String(row.id),
+    title: String(row.title),
+    description: String(row.description ?? ''),
+    granularity: String(row.granularity ?? 'date') as ScheduleGranularity,
+    timeConfig: (row.time_config ?? DEFAULT_TIME_CONFIG) as TimeConfig,
+    candidateDates: Array.isArray(row.candidate_dates)
+      ? (row.candidate_dates as string[])
+      : [],
+    defaultMonth: String(row.default_month),
+    timeZone: String(row.time_zone ?? 'Asia/Tokyo'),
+    allowMaybe: Boolean(row.allow_maybe),
+    deadline: row.deadline ? String(row.deadline) : null,
+    closed: Boolean(row.closed),
+    decidedSlot: row.decided_slot ? String(row.decided_slot) : null,
+    resultsVisibility: sanitizeVisibility(String(row.results_visibility ?? 'public')),
+    allowMultipleResponses:
+      row.allow_multiple_responses === undefined
+        ? true
+        : Boolean(row.allow_multiple_responses),
+    coverImage: row.cover_image ? String(row.cover_image) : null,
+    passcodeHash: row.passcode_hash ? String(row.passcode_hash) : null,
+    creatorTokenHash: row.creator_token_hash ? String(row.creator_token_hash) : null,
+    createdAt:
+      row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : String(row.created_at),
+    responses,
+  });
+}
+
+function rowToStoredResponse(row: Record<string, unknown>): StoredPollResponse {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    comment: String(row.comment ?? ''),
+    marks: (row.marks && typeof row.marks === 'object'
+      ? row.marks
+      : {}) as Record<string, Availability>,
+    editTokenHash: row.edit_token_hash ? String(row.edit_token_hash) : null,
+    passcodeHash: row.passcode_hash ? String(row.passcode_hash) : null,
+    createdAt:
+      row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : row.created_at
+          ? String(row.created_at)
+          : undefined,
+    updatedAt:
+      row.updated_at instanceof Date
+        ? row.updated_at.toISOString()
+        : String(row.updated_at),
+  };
+}
+
+// ============================================================================
+// Local filesystem JSON fallback (for zero-config local dev)
+// ============================================================================
+
+let localQueue: Promise<unknown> = Promise.resolve();
+
+function withLocalLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = localQueue.then(fn, fn);
+  localQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+function createEmptyStore(): StoreFile {
+  return { version: STORE_VERSION, events: {} };
+}
+
+function readLocalStore(): StoreFile {
   if (!fs.existsSync(STORE_PATH)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const empty = createEmptyStore();
@@ -95,171 +565,41 @@ async function readStore(): Promise<StoreFile> {
   }
   try {
     const raw = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8')) as StoreFile;
-    if (!raw || !raw.events) {
-      const empty = createEmptyStore();
-      await writeStore(empty);
-      return empty;
-    }
+    if (!raw || !raw.events) return createEmptyStore();
     for (const [id, ev] of Object.entries(raw.events)) {
       raw.events[id] = normalizeEvent(ev);
     }
-    if (raw.version !== STORE_VERSION) {
-      raw.version = STORE_VERSION;
-      await writeStore(raw);
-    }
     return raw;
   } catch {
-    const empty = createEmptyStore();
-    fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
-    return empty;
+    return createEmptyStore();
   }
 }
 
-async function writeStore(store: StoreFile): Promise<void> {
-  const payload = JSON.stringify(store, null, 2);
-  if (useVercelBlob()) {
-    await blobPut(BLOB_PATH, payload, {
-      access: 'private',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: 'application/json',
-    });
-    return;
-  }
+function writeLocalStore(store: StoreFile): void {
+  store.version = STORE_VERSION;
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(STORE_PATH, payload, 'utf8');
+  const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+  fs.renameSync(tmpPath, STORE_PATH);
 }
 
-function toPublicEvent(ev: StoredPollEvent): PollEvent {
-  const { passcodeHash, creatorTokenHash: _cth, ...rest } = ev;
-  return {
-    ...rest,
-    hasPasscode: Boolean(passcodeHash),
-  };
-}
-
-function toSummary(e: StoredPollEvent): PollSummary {
-  const sorted = [...e.candidateDates].sort();
-  return {
-    id: e.id,
-    title: e.title,
-    granularity: e.granularity,
-    defaultMonth: e.defaultMonth,
-    candidateCount: sorted.length,
-    dateRangeStart: sorted[0] ?? null,
-    dateRangeEnd: sorted[sorted.length - 1] ?? null,
-    responseCount: e.responses.length,
-    closed: e.closed,
-    decidedSlot: e.decidedSlot,
-    createdAt: e.createdAt,
-  };
-}
-
-/**
- * Privacy-scoped listing: ONLY returns summaries for event IDs explicitly known
- * to the caller (created by them or opened via an invite URL). Never dumps all events.
- */
-export async function listEventsByIds(ids: string[]): Promise<PollSummary[]> {
-  const cleanIds = Array.from(
-    new Set(ids.map((s) => s.trim()).filter((s) => /^[a-zA-Z0-9_-]{4,32}$/.test(s))),
-  ).slice(0, 50);
-  if (cleanIds.length === 0) return [];
-
-  const store = await readStore();
-  const result: PollSummary[] = [];
-  for (const id of cleanIds) {
-    const ev = store.events[id];
-    if (ev) result.push(toSummary(ev));
-  }
-  return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-export async function getEvent(id: string): Promise<PollEvent | null> {
-  const store = await readStore();
-  const ev = store.events[id];
-  return ev ? toPublicEvent(ev) : null;
-}
-
-export async function createEvent(input: {
-  title: string;
-  description?: string;
-  granularity?: ScheduleGranularity;
-  timeConfig?: Partial<TimeConfig>;
-  candidateDates: string[];
-  defaultMonth: string;
-  allowMaybe?: boolean;
-  deadline?: string | null;
-  passcode?: string;
-}): Promise<{ event: PollEvent; creatorToken: string }> {
-  const store = await readStore();
-  const id = crypto.randomBytes(9).toString('base64url');
-  const creatorToken = crypto.randomBytes(16).toString('base64url');
-  const granularity: ScheduleGranularity =
-    input.granularity === 'time' || input.granularity === 'period' ? input.granularity : 'date';
-
-  const sortedDates = Array.from(
-    new Set(input.candidateDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))),
-  ).sort();
-
-  const defaultMonth = /^\d{4}-\d{2}$/.test(input.defaultMonth)
-    ? input.defaultMonth
-    : sortedDates[0]?.slice(0, 7) ?? new Date().toISOString().slice(0, 7);
-
-  const stepRaw = input.timeConfig?.stepMinutes;
-  const stepMinutes: 30 | 60 | 120 = stepRaw === 30 || stepRaw === 120 ? stepRaw : 60;
-  const startMinute = Math.max(
-    0,
-    Math.min(22 * 60, Number(input.timeConfig?.startMinute ?? DEFAULT_TIME_CONFIG.startMinute)),
-  );
-  const endMinute = Math.max(
-    startMinute + stepMinutes,
-    Math.min(24 * 60, Number(input.timeConfig?.endMinute ?? DEFAULT_TIME_CONFIG.endMinute)),
-  );
-  const periods =
-    Array.isArray(input.timeConfig?.periods) && input.timeConfig.periods.length > 0
-      ? input.timeConfig.periods
-          .slice(0, 8)
-          .map((p, idx) => ({
-            id: String(p.id || `p${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '') || `p${idx + 1}`,
-            label: String(p.label || `枠${idx + 1}`).trim().slice(0, 20),
-            start: p.start && /^\d{2}:\d{2}$/.test(p.start) ? p.start : undefined,
-            end: p.end && /^\d{2}:\d{2}$/.test(p.end) ? p.end : undefined,
-          }))
-      : DEFAULT_PERIODS;
-
-  const ev: StoredPollEvent = {
-    id,
-    title: input.title.trim().slice(0, 80) || '無題の日程調整',
-    description: (input.description ?? '').trim().slice(0, 400),
-    granularity,
-    timeConfig: {
-      startMinute,
-      endMinute,
-      stepMinutes,
-      periods,
-    },
-    candidateDates: sortedDates,
-    defaultMonth,
-    allowMaybe: input.allowMaybe !== false,
-    deadline:
-      input.deadline && DEADLINE_RE.test(input.deadline) ? input.deadline : null,
-    closed: false,
-    decidedSlot: null,
-    passcodeHash: input.passcode && input.passcode.trim() ? hashPasscode(input.passcode) : null,
-    creatorTokenHash: hashCreatorToken(creatorToken),
-    createdAt: new Date().toISOString(),
-    responses: [],
-  };
-
-  store.events[id] = ev;
-  await writeStore(store);
-  return { event: toPublicEvent(ev), creatorToken };
-}
+// ============================================================================
+// Shared validation helpers
+// ============================================================================
 
 function isValidMarkKey(ev: StoredPollEvent, key: string): boolean {
+  if (ev.granularity === 'custom') {
+    const match = key.match(/^(\d{4}-\d{2}-\d{2})#([a-zA-Z0-9_-]+)$/);
+    if (!match) return false;
+    return Boolean(
+      ev.timeConfig.customSlots?.some(
+        (s) => s.date === match[1] && s.id === match[2],
+      ),
+    );
+  }
   const allowedDates = ev.candidateDates.length > 0 ? new Set(ev.candidateDates) : null;
   if (ev.granularity === 'date') {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+    if (!ISO_DATE_RE.test(key)) return false;
     return !allowedDates || allowedDates.has(key);
   }
   if (ev.granularity === 'period') {
@@ -273,6 +613,171 @@ function isValidMarkKey(ev: StoredPollEvent, key: string): boolean {
   return !allowedDates || allowedDates.has(match[1]);
 }
 
+async function fetchStoredEventPg(id: string): Promise<StoredPollEvent | null> {
+  await ensurePostgresSchema();
+  const sql = getSql();
+  const rows = await sql`SELECT * FROM norn_events WHERE id = ${id} LIMIT 1`;
+  if (rows.length === 0) return null;
+  const respRows = await sql`
+    SELECT * FROM norn_responses
+    WHERE event_id = ${id}
+    ORDER BY created_at ASC, id ASC
+  `;
+  return rowToStoredEvent(
+    rows[0] as Record<string, unknown>,
+    respRows.map((r) => rowToStoredResponse(r as Record<string, unknown>)),
+  );
+}
+
+// ============================================================================
+// Public Store Operations
+// ============================================================================
+
+export async function listEventsByIds(ids: string[]): Promise<PollSummary[]> {
+  const cleanIds = Array.from(
+    new Set(ids.map((s) => s.trim()).filter((s) => /^[a-zA-Z0-9_-]{4,32}$/.test(s))),
+  ).slice(0, 50);
+  if (cleanIds.length === 0) return [];
+
+  if (getDatabaseUrl()) {
+    await ensurePostgresSchema();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT e.*,
+        (SELECT COUNT(*)::int FROM norn_responses r WHERE r.event_id = e.id) AS response_count
+      FROM norn_events e
+      WHERE e.id = ANY(${cleanIds})
+      ORDER BY e.created_at DESC
+    `;
+    return rows.map((row) => {
+      const rec = row as Record<string, unknown>;
+      const ev = rowToStoredEvent(rec, []);
+      return toSummary(ev, Number(rec.response_count ?? 0));
+    });
+  }
+
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    const result: PollSummary[] = [];
+    for (const id of cleanIds) {
+      const ev = store.events[id];
+      if (ev) result.push(toSummary(ev));
+    }
+    return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  });
+}
+
+export async function getEvent(id: string, auth?: ViewerAuth): Promise<PollEvent | null> {
+  if (!/^[a-zA-Z0-9_-]{4,32}$/.test(id)) return null;
+
+  if (getDatabaseUrl()) {
+    const ev = await fetchStoredEventPg(id);
+    return ev ? toPublicEvent(ev, auth) : null;
+  }
+
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    const ev = store.events[id];
+    return ev ? toPublicEvent(ev, auth) : null;
+  });
+}
+
+/** Lightweight metadata lookup for OGP tags & dynamic OG image rendering */
+export async function getEventSummary(id: string): Promise<PollSummary | null> {
+  const list = await listEventsByIds([id]);
+  return list[0] ?? null;
+}
+
+export async function createEvent(input: {
+  title: string;
+  description?: string;
+  granularity?: ScheduleGranularity;
+  timeConfig?: Partial<TimeConfig>;
+  candidateDates: string[];
+  defaultMonth: string;
+  timeZone?: string;
+  allowMaybe?: boolean;
+  deadline?: string | null;
+  resultsVisibility?: ResultsVisibility;
+  allowMultipleResponses?: boolean;
+  coverImage?: string | null;
+  passcode?: string;
+}): Promise<{ event: PollEvent; creatorToken: string }> {
+  const id = crypto.randomBytes(9).toString('base64url');
+  const creatorToken = crypto.randomBytes(16).toString('base64url');
+  const granularity: ScheduleGranularity =
+    input.granularity === 'time' ||
+    input.granularity === 'period' ||
+    input.granularity === 'custom'
+      ? input.granularity
+      : 'date';
+
+  const timeConfig = sanitizeTimeConfig(input.timeConfig, DEFAULT_TIME_CONFIG);
+
+  const sortedDates =
+    granularity === 'custom' && timeConfig.customSlots?.length
+      ? Array.from(new Set(timeConfig.customSlots.map((s) => s.date))).sort()
+      : Array.from(new Set(input.candidateDates.filter((d) => ISO_DATE_RE.test(d)))).sort();
+
+  const defaultMonth = /^\d{4}-\d{2}$/.test(input.defaultMonth)
+    ? input.defaultMonth
+    : sortedDates[0]?.slice(0, 7) ?? new Date().toISOString().slice(0, 7);
+
+  const now = new Date().toISOString();
+  const ev: StoredPollEvent = {
+    id,
+    title: input.title.trim().slice(0, 80) || '無題の日程調整',
+    description: (input.description ?? '').trim().slice(0, 400),
+    granularity,
+    timeConfig,
+    candidateDates: sortedDates,
+    defaultMonth,
+    timeZone: sanitizeTimeZone(input.timeZone),
+    allowMaybe: input.allowMaybe !== false,
+    deadline: input.deadline && DEADLINE_RE.test(input.deadline) ? input.deadline : null,
+    closed: false,
+    decidedSlot: null,
+    resultsVisibility: sanitizeVisibility(input.resultsVisibility),
+    allowMultipleResponses: input.allowMultipleResponses !== false,
+    coverImage: sanitizeCoverImage(input.coverImage),
+    passcodeHash:
+      input.passcode && input.passcode.trim() ? hashPasscode(input.passcode) : null,
+    creatorTokenHash: hashCreatorToken(creatorToken),
+    createdAt: now,
+    responses: [],
+  };
+
+  if (getDatabaseUrl()) {
+    await ensurePostgresSchema();
+    const sql = getSql();
+    await sql`
+      INSERT INTO norn_events (
+        id, title, description, granularity, time_config, candidate_dates,
+        default_month, time_zone, allow_maybe, deadline, closed, decided_slot,
+        results_visibility, allow_multiple_responses, cover_image,
+        passcode_hash, creator_token_hash, created_at, updated_at
+      ) VALUES (
+        ${ev.id}, ${ev.title}, ${ev.description}, ${ev.granularity},
+        ${JSON.stringify(ev.timeConfig)}::jsonb,
+        ${JSON.stringify(ev.candidateDates)}::jsonb,
+        ${ev.defaultMonth}, ${ev.timeZone}, ${ev.allowMaybe}, ${ev.deadline},
+        ${ev.closed}, ${ev.decidedSlot}, ${ev.resultsVisibility},
+        ${ev.allowMultipleResponses}, ${ev.coverImage},
+        ${ev.passcodeHash}, ${ev.creatorTokenHash ?? null},
+        ${ev.createdAt}::timestamptz, ${ev.createdAt}::timestamptz
+      )
+    `;
+    return { event: toPublicEvent(ev, { creatorToken }), creatorToken };
+  }
+
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    store.events[id] = ev;
+    writeLocalStore(store);
+    return { event: toPublicEvent(ev, { creatorToken }), creatorToken };
+  });
+}
+
 export async function upsertResponse(
   eventId: string,
   input: {
@@ -280,69 +785,312 @@ export async function upsertResponse(
     name: string;
     comment?: string;
     marks: Record<string, Availability>;
+    editToken?: string;
+    responsePasscode?: string;
+    newResponsePasscode?: string;
+    allowDuplicateName?: boolean;
+    creatorToken?: string;
+    organizerPasscode?: string;
   },
-): Promise<{ event: PollEvent; response: PollResponse } | { error: string; status: number }> {
-  const store = await readStore();
-  const ev = store.events[eventId];
-  if (!ev) return { error: 'イベントが見つかりません', status: 404 };
-  if (ev.closed) return { error: 'この日程調整は締め切られています', status: 409 };
-
+): Promise<
+  | { event: PollEvent; response: PollResponse; editToken?: string }
+  | { error: string; status: number; code?: string; existingResponseId?: string }
+> {
   const cleanName = input.name.trim().slice(0, 32);
   if (!cleanName) return { error: '名前を入力してください', status: 400 };
+  const cleanComment = (input.comment ?? '').trim().slice(0, 200);
 
-  const cleanMarks: Record<string, Availability> = {};
-  for (const [k, v] of Object.entries(input.marks ?? {})) {
-    if (v !== 'ok' && v !== 'maybe') continue;
-    if (v === 'maybe' && !ev.allowMaybe) continue;
-    if (!isValidMarkKey(ev, k)) continue;
-    cleanMarks[k] = v;
-  }
+  const auth: ViewerAuth = {
+    creatorToken: input.creatorToken,
+    passcode: input.organizerPasscode,
+    editToken: input.editToken,
+    responseId: input.responseId,
+  };
 
-  const now = new Date().toISOString();
-  let target: PollResponse | undefined;
-  if (input.responseId) {
-    target = ev.responses.find((r) => r.id === input.responseId);
-  }
-  if (!target) {
-    target = ev.responses.find((r) => r.name.toLowerCase() === cleanName.toLowerCase());
-  }
+  const processOnEvent = (
+    ev: StoredPollEvent,
+  ):
+    | {
+        mode: 'insert' | 'update';
+        target: StoredPollResponse;
+        newEditToken?: string;
+      }
+    | { error: string; status: number; code?: string; existingResponseId?: string } => {
+    if (ev.closed || isDeadlinePassed(ev.deadline, ev.timeZone)) {
+      return { error: 'この日程調整は締め切られています', status: 409, code: 'CLOSED' };
+    }
 
-  if (target) {
-    target.name = cleanName;
-    target.comment = (input.comment ?? '').trim().slice(0, 200);
-    target.marks = cleanMarks;
-    target.updatedAt = now;
-  } else {
-    target = {
-      id: `r-${crypto.randomBytes(4).toString('hex')}`,
+    const cleanMarks: Record<string, Availability> = {};
+    for (const [k, v] of Object.entries(input.marks ?? {})) {
+      if (v !== 'ok' && v !== 'maybe') continue;
+      if (v === 'maybe' && !ev.allowMaybe) continue;
+      if (!isValidMarkKey(ev, k)) continue;
+      cleanMarks[k] = v;
+    }
+
+    const now = new Date().toISOString();
+    const organizer = isOrganizerAuth(ev, auth);
+
+    if (input.responseId) {
+      const existing = ev.responses.find((r) => r.id === input.responseId);
+      if (!existing) {
+        return { error: '編集対象の回答が見つかりません', status: 404 };
+      }
+
+      const tokenOk = Boolean(
+        input.editToken &&
+          existing.editTokenHash &&
+          hashEditToken(input.editToken) === existing.editTokenHash,
+      );
+      const respPassOk = Boolean(
+        input.responsePasscode &&
+          existing.passcodeHash &&
+          hashResponsePasscode(input.responsePasscode) === existing.passcodeHash,
+      );
+
+      if (existing.passcodeHash && !organizer && !tokenOk && !respPassOk) {
+        return {
+          error: 'この回答を編集するには編集パスコードが必要です',
+          status: 403,
+          code: 'RESPONSE_PASSCODE_REQUIRED',
+        };
+      }
+
+      // In restricted visibility polls, require editToken, response passcode, or organizer auth
+      if (
+        ev.resultsVisibility !== 'public' &&
+        existing.editTokenHash &&
+        !organizer &&
+        !tokenOk &&
+        !respPassOk
+      ) {
+        return {
+          error: 'この回答を編集する権限がありません（個人編集リンクまたはパスコードが必要です）',
+          status: 403,
+          code: 'EDIT_FORBIDDEN',
+        };
+      }
+
+      const nextPasscodeHash =
+        input.newResponsePasscode !== undefined
+          ? input.newResponsePasscode.trim()
+            ? hashResponsePasscode(input.newResponsePasscode)
+            : null
+          : existing.passcodeHash ?? null;
+
+      let issuedToken: string | undefined;
+      let nextEditTokenHash = existing.editTokenHash ?? null;
+      if (!nextEditTokenHash) {
+        issuedToken = crypto.randomBytes(12).toString('base64url');
+        nextEditTokenHash = hashEditToken(issuedToken);
+      }
+
+      const updated: StoredPollResponse = {
+        ...existing,
+        name: cleanName,
+        comment: cleanComment,
+        marks: cleanMarks,
+        editTokenHash: nextEditTokenHash,
+        passcodeHash: nextPasscodeHash,
+        updatedAt: now,
+      };
+      return { mode: 'update', target: updated, newEditToken: issuedToken };
+    }
+
+    // Creating a new response: prevent silent overwrite when same name already exists
+    const dup = ev.responses.find(
+      (r) => r.name.toLowerCase() === cleanName.toLowerCase(),
+    );
+    if (dup && !input.allowDuplicateName) {
+      return {
+        error: '同じ名前の回答がすでに登録されています',
+        status: 409,
+        code: 'DUPLICATE_NAME',
+        existingResponseId: ev.resultsVisibility === 'public' ? dup.id : undefined,
+      };
+    }
+
+    const editToken = crypto.randomBytes(12).toString('base64url');
+    const created: StoredPollResponse = {
+      id: `r-${crypto.randomBytes(5).toString('hex')}`,
       name: cleanName,
-      comment: (input.comment ?? '').trim().slice(0, 200),
+      comment: cleanComment,
       marks: cleanMarks,
+      editTokenHash: hashEditToken(editToken),
+      passcodeHash:
+        input.newResponsePasscode && input.newResponsePasscode.trim()
+          ? hashResponsePasscode(input.newResponsePasscode)
+          : null,
+      createdAt: now,
       updatedAt: now,
     };
-    ev.responses.push(target);
+    return { mode: 'insert', target: created, newEditToken: editToken };
+  };
+
+  if (getDatabaseUrl()) {
+    const ev = await fetchStoredEventPg(eventId);
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    const outcome = processOnEvent(ev);
+    if ('error' in outcome) return outcome;
+
+    const sql = getSql();
+    const { target } = outcome;
+    if (outcome.mode === 'insert') {
+      await sql`
+        INSERT INTO norn_responses (
+          id, event_id, name, comment, marks, edit_token_hash, passcode_hash,
+          created_at, updated_at
+        ) VALUES (
+          ${target.id}, ${eventId}, ${target.name}, ${target.comment},
+          ${JSON.stringify(target.marks)}::jsonb,
+          ${target.editTokenHash ?? null}, ${target.passcodeHash ?? null},
+          ${target.createdAt ?? target.updatedAt}::timestamptz,
+          ${target.updatedAt}::timestamptz
+        )
+      `;
+    } else {
+      await sql`
+        UPDATE norn_responses
+        SET name = ${target.name},
+            comment = ${target.comment},
+            marks = ${JSON.stringify(target.marks)}::jsonb,
+            edit_token_hash = ${target.editTokenHash ?? null},
+            passcode_hash = ${target.passcodeHash ?? null},
+            updated_at = ${target.updatedAt}::timestamptz
+        WHERE id = ${target.id} AND event_id = ${eventId}
+      `;
+    }
+
+    const refreshed = await fetchStoredEventPg(eventId);
+    if (!refreshed) return { error: 'イベントが見つかりません', status: 404 };
+    const effectiveAuth: ViewerAuth = {
+      ...auth,
+      editToken: outcome.newEditToken ?? input.editToken,
+      responseId: target.id,
+    };
+    return {
+      event: toPublicEvent(refreshed, effectiveAuth),
+      response: {
+        id: target.id,
+        name: target.name,
+        comment: target.comment,
+        marks: target.marks,
+        updatedAt: target.updatedAt,
+        hasPasscode: Boolean(target.passcodeHash),
+        isMine: true,
+      },
+      editToken: outcome.newEditToken,
+    };
   }
 
-  await writeStore(store);
-  return { event: toPublicEvent(ev), response: target };
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    const ev = store.events[eventId];
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    const outcome = processOnEvent(ev);
+    if ('error' in outcome) return outcome;
+
+    if (outcome.mode === 'insert') {
+      ev.responses.push(outcome.target);
+    } else {
+      const idx = ev.responses.findIndex((r) => r.id === outcome.target.id);
+      if (idx >= 0) ev.responses[idx] = outcome.target;
+    }
+    writeLocalStore(store);
+
+    const effectiveAuth: ViewerAuth = {
+      ...auth,
+      editToken: outcome.newEditToken ?? input.editToken,
+      responseId: outcome.target.id,
+    };
+    return {
+      event: toPublicEvent(ev, effectiveAuth),
+      response: {
+        id: outcome.target.id,
+        name: outcome.target.name,
+        comment: outcome.target.comment,
+        marks: outcome.target.marks,
+        updatedAt: outcome.target.updatedAt,
+        hasPasscode: Boolean(outcome.target.passcodeHash),
+        isMine: true,
+      },
+      editToken: outcome.newEditToken,
+    };
+  });
 }
 
 export async function deleteResponse(
   eventId: string,
   responseId: string,
-): Promise<{ event: PollEvent } | { error: string; status: number }> {
-  const store = await readStore();
-  const ev = store.events[eventId];
-  if (!ev) return { error: 'イベントが見つかりません', status: 404 };
-  if (ev.closed) return { error: 'この日程調整は締め切られています', status: 409 };
+  auth?: {
+    editToken?: string;
+    responsePasscode?: string;
+    creatorToken?: string;
+    organizerPasscode?: string;
+  },
+): Promise<{ event: PollEvent } | { error: string; status: number; code?: string }> {
+  const viewerAuth: ViewerAuth = {
+    creatorToken: auth?.creatorToken,
+    passcode: auth?.organizerPasscode,
+    editToken: auth?.editToken,
+  };
 
-  const before = ev.responses.length;
-  ev.responses = ev.responses.filter((r) => r.id !== responseId);
-  if (ev.responses.length === before) {
-    return { error: '回答が見つかりません', status: 404 };
+  const canDelete = (ev: StoredPollEvent, target: StoredPollResponse): { ok: true } | { error: string; status: number; code?: string } => {
+    if (ev.closed || isDeadlinePassed(ev.deadline, ev.timeZone)) {
+      return { error: 'この日程調整は締め切られています', status: 409 };
+    }
+    const organizer = isOrganizerAuth(ev, viewerAuth);
+    const tokenOk = Boolean(
+      auth?.editToken &&
+        target.editTokenHash &&
+        hashEditToken(auth.editToken) === target.editTokenHash,
+    );
+    const passOk = Boolean(
+      auth?.responsePasscode &&
+        target.passcodeHash &&
+        hashResponsePasscode(auth.responsePasscode) === target.passcodeHash,
+    );
+    if (target.passcodeHash && !organizer && !tokenOk && !passOk) {
+      return {
+        error: '削除するには編集パスコードが必要です',
+        status: 403,
+        code: 'RESPONSE_PASSCODE_REQUIRED',
+      };
+    }
+    if (ev.resultsVisibility !== 'public' && target.editTokenHash && !organizer && !tokenOk && !passOk) {
+      return { error: 'この回答を削除する権限がありません', status: 403 };
+    }
+    return { ok: true };
+  };
+
+  if (getDatabaseUrl()) {
+    const ev = await fetchStoredEventPg(eventId);
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    const target = ev.responses.find((r) => r.id === responseId);
+    if (!target) return { error: '回答が見つかりません', status: 404 };
+    const perm = canDelete(ev, target);
+    if ('error' in perm) return perm;
+
+    const sql = getSql();
+    await sql`DELETE FROM norn_responses WHERE id = ${responseId} AND event_id = ${eventId}`;
+    const refreshed = await fetchStoredEventPg(eventId);
+    if (!refreshed) return { error: 'イベントが見つかりません', status: 404 };
+    return { event: toPublicEvent(refreshed, viewerAuth) };
   }
-  await writeStore(store);
-  return { event: toPublicEvent(ev) };
+
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    const ev = store.events[eventId];
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    const target = ev.responses.find((r) => r.id === responseId);
+    if (!target) return { error: '回答が見つかりません', status: 404 };
+    const perm = canDelete(ev, target);
+    if ('error' in perm) return perm;
+
+    ev.responses = ev.responses.filter((r) => r.id !== responseId);
+    writeLocalStore(store);
+    return { event: toPublicEvent(ev, viewerAuth) };
+  });
 }
 
 export async function updateEvent(
@@ -354,203 +1102,312 @@ export async function updateEvent(
     timeConfig?: Partial<TimeConfig>;
     candidateDates?: string[];
     defaultMonth?: string;
+    timeZone?: string;
     allowMaybe?: boolean;
     deadline?: string | null;
     closed?: boolean;
     decidedSlot?: string | null;
+    resultsVisibility?: ResultsVisibility;
+    allowMultipleResponses?: boolean;
+    coverImage?: string | null;
     passcode?: string;
     creatorToken?: string;
   },
-): Promise<{ event: PollEvent } | { error: string; status: number }> {
-  const store = await readStore();
-  const ev = store.events[eventId];
-  if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+): Promise<{ event: PollEvent } | { error: string; status: number; code?: string }> {
+  const viewerAuth: ViewerAuth = {
+    creatorToken: input.creatorToken,
+    passcode: input.passcode,
+  };
 
-  if (ev.passcodeHash) {
-    const tokenOk = Boolean(
-      ev.creatorTokenHash &&
-        input.creatorToken &&
-        hashCreatorToken(input.creatorToken) === ev.creatorTokenHash,
-    );
-    const passcodeOk = Boolean(
-      input.passcode && hashPasscode(input.passcode) === ev.passcodeHash,
-    );
-    if (!tokenOk && !passcodeOk) {
-      return { error: 'パスコードが一致しません', status: 403 };
+  const applyPatch = (
+    ev: StoredPollEvent,
+  ): { ok: true } | { error: string; status: number; code?: string } => {
+    // Strictly require creatorToken or passcode whenever either secret is configured
+    if (ev.creatorTokenHash || ev.passcodeHash) {
+      if (!isOrganizerAuth(ev, viewerAuth)) {
+        return {
+          error: ev.passcodeHash
+            ? '幹事パスコードまたは幹事専用リンクが必要です'
+            : '幹事（作成者）のみこのイベントを編集できます。幹事専用リンクを開いて操作してください。',
+          status: 403,
+          code: ev.passcodeHash ? 'PASSCODE_REQUIRED' : 'ORGANIZER_ONLY',
+        };
+      }
     }
+
+    if (typeof input.title === 'string' && input.title.trim()) {
+      ev.title = input.title.trim().slice(0, 80);
+    }
+    if (typeof input.description === 'string') {
+      ev.description = input.description.trim().slice(0, 400);
+    }
+    if (
+      ev.responses.length === 0 &&
+      (input.granularity === 'date' ||
+        input.granularity === 'period' ||
+        input.granularity === 'time' ||
+        input.granularity === 'custom')
+    ) {
+      ev.granularity = input.granularity;
+    }
+    if (input.timeConfig && typeof input.timeConfig === 'object') {
+      ev.timeConfig = sanitizeTimeConfig(input.timeConfig, ev.timeConfig);
+    }
+    if (ev.granularity === 'custom' && ev.timeConfig.customSlots?.length) {
+      ev.candidateDates = Array.from(
+        new Set(ev.timeConfig.customSlots.map((s) => s.date)),
+      ).sort();
+      if (!input.defaultMonth || !/^\d{4}-\d{2}$/.test(input.defaultMonth)) {
+        ev.defaultMonth = ev.candidateDates[0].slice(0, 7);
+      }
+    } else if (Array.isArray(input.candidateDates)) {
+      const sortedDates = Array.from(
+        new Set(input.candidateDates.filter((d) => ISO_DATE_RE.test(d))),
+      ).sort();
+      ev.candidateDates = sortedDates;
+      if (
+        sortedDates.length > 0 &&
+        (!input.defaultMonth || !/^\d{4}-\d{2}$/.test(input.defaultMonth))
+      ) {
+        ev.defaultMonth = sortedDates[0].slice(0, 7);
+      }
+    }
+    if (typeof input.defaultMonth === 'string' && /^\d{4}-\d{2}$/.test(input.defaultMonth)) {
+      ev.defaultMonth = input.defaultMonth;
+    }
+    if (typeof input.timeZone === 'string') {
+      ev.timeZone = sanitizeTimeZone(input.timeZone);
+    }
+    if (typeof input.allowMaybe === 'boolean') {
+      ev.allowMaybe = input.allowMaybe;
+    }
+    if (input.deadline !== undefined) {
+      ev.deadline =
+        input.deadline && DEADLINE_RE.test(input.deadline) ? input.deadline : null;
+    }
+    if (typeof input.closed === 'boolean') {
+      ev.closed = input.closed;
+    }
+    if (input.decidedSlot !== undefined) {
+      ev.decidedSlot =
+        input.decidedSlot && typeof input.decidedSlot === 'string'
+          ? input.decidedSlot.slice(0, 64)
+          : null;
+    }
+    if (input.resultsVisibility !== undefined) {
+      ev.resultsVisibility = sanitizeVisibility(input.resultsVisibility);
+    }
+    if (typeof input.allowMultipleResponses === 'boolean') {
+      ev.allowMultipleResponses = input.allowMultipleResponses;
+    }
+    if (input.coverImage !== undefined) {
+      ev.coverImage = sanitizeCoverImage(input.coverImage);
+    }
+    return { ok: true };
+  };
+
+  if (getDatabaseUrl()) {
+    const ev = await fetchStoredEventPg(eventId);
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    const perm = applyPatch(ev);
+    if ('error' in perm) return perm;
+
+    const sql = getSql();
+    await sql`
+      UPDATE norn_events
+      SET title = ${ev.title},
+          description = ${ev.description},
+          granularity = ${ev.granularity},
+          time_config = ${JSON.stringify(ev.timeConfig)}::jsonb,
+          candidate_dates = ${JSON.stringify(ev.candidateDates)}::jsonb,
+          default_month = ${ev.defaultMonth},
+          time_zone = ${ev.timeZone},
+          allow_maybe = ${ev.allowMaybe},
+          deadline = ${ev.deadline},
+          closed = ${ev.closed},
+          decided_slot = ${ev.decidedSlot},
+          results_visibility = ${ev.resultsVisibility},
+          allow_multiple_responses = ${ev.allowMultipleResponses},
+          cover_image = ${ev.coverImage},
+          updated_at = NOW()
+      WHERE id = ${eventId}
+    `;
+    return { event: toPublicEvent(ev, viewerAuth) };
   }
 
-  if (typeof input.title === 'string' && input.title.trim()) {
-    ev.title = input.title.trim().slice(0, 80);
-  }
-  if (typeof input.description === 'string') {
-    ev.description = input.description.trim().slice(0, 400);
-  }
-  // Only allow changing granularity when there are no responses yet, preserving existing answers
-  if (
-    ev.responses.length === 0 &&
-    (input.granularity === 'date' ||
-      input.granularity === 'period' ||
-      input.granularity === 'time')
-  ) {
-    ev.granularity = input.granularity;
-  }
-  if (input.timeConfig && typeof input.timeConfig === 'object') {
-    const stepRaw = input.timeConfig.stepMinutes;
-    const stepMinutes: 30 | 60 | 120 =
-      stepRaw === 30 || stepRaw === 60 || stepRaw === 120
-        ? stepRaw
-        : ev.timeConfig.stepMinutes;
-    const startMinute =
-      input.timeConfig.startMinute !== undefined
-        ? Math.max(0, Math.min(22 * 60, Number(input.timeConfig.startMinute)))
-        : ev.timeConfig.startMinute;
-    const endMinute =
-      input.timeConfig.endMinute !== undefined
-        ? Math.max(
-            startMinute + stepMinutes,
-            Math.min(24 * 60, Number(input.timeConfig.endMinute)),
-          )
-        : Math.max(startMinute + stepMinutes, ev.timeConfig.endMinute);
-    const periods =
-      Array.isArray(input.timeConfig.periods) && input.timeConfig.periods.length > 0
-        ? input.timeConfig.periods
-            .slice(0, 8)
-            .map((p, idx) => ({
-              id:
-                String(p.id || `p${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '') ||
-                `p${idx + 1}`,
-              label: String(p.label || `枠${idx + 1}`).trim().slice(0, 20),
-              start: p.start && /^\d{2}:\d{2}$/.test(p.start) ? p.start : undefined,
-              end: p.end && /^\d{2}:\d{2}$/.test(p.end) ? p.end : undefined,
-            }))
-        : ev.timeConfig.periods;
-    ev.timeConfig = { startMinute, endMinute, stepMinutes, periods };
-  }
-  if (Array.isArray(input.candidateDates)) {
-    const sortedDates = Array.from(
-      new Set(input.candidateDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))),
-    ).sort();
-    ev.candidateDates = sortedDates;
-    if (sortedDates.length > 0 && (!input.defaultMonth || !/^\d{4}-\d{2}$/.test(input.defaultMonth))) {
-      ev.defaultMonth = sortedDates[0].slice(0, 7);
-    }
-  }
-  if (typeof input.defaultMonth === 'string' && /^\d{4}-\d{2}$/.test(input.defaultMonth)) {
-    ev.defaultMonth = input.defaultMonth;
-  }
-  if (typeof input.allowMaybe === 'boolean') {
-    ev.allowMaybe = input.allowMaybe;
-  }
-  if (input.deadline !== undefined) {
-    ev.deadline =
-      input.deadline && DEADLINE_RE.test(input.deadline) ? input.deadline : null;
-  }
-  if (typeof input.closed === 'boolean') {
-    ev.closed = input.closed;
-  }
-  if (input.decidedSlot !== undefined) {
-    ev.decidedSlot =
-      input.decidedSlot && typeof input.decidedSlot === 'string'
-        ? input.decidedSlot.slice(0, 40)
-        : null;
-  }
-  await writeStore(store);
-  return { event: toPublicEvent(ev) };
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    const ev = store.events[eventId];
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    const perm = applyPatch(ev);
+    if ('error' in perm) return perm;
+    writeLocalStore(store);
+    return { event: toPublicEvent(ev, viewerAuth) };
+  });
 }
 
 export async function deleteEvent(
   eventId: string,
   auth?: { passcode?: string; creatorToken?: string },
 ): Promise<{ ok: true } | { error: string; status: number }> {
-  const store = await readStore();
-  const ev = store.events[eventId];
-  if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+  const viewerAuth: ViewerAuth = {
+    creatorToken: auth?.creatorToken,
+    passcode: auth?.passcode,
+  };
 
-  const tokenOk = Boolean(
-    ev.creatorTokenHash &&
-      auth?.creatorToken &&
-      hashCreatorToken(auth.creatorToken) === ev.creatorTokenHash,
-  );
-  const passcodeOk = Boolean(
-    ev.passcodeHash && auth?.passcode && hashPasscode(auth.passcode) === ev.passcodeHash,
-  );
-
-  if (ev.creatorTokenHash || ev.passcodeHash) {
-    if (!tokenOk && !passcodeOk) {
+  if (getDatabaseUrl()) {
+    const ev = await fetchStoredEventPg(eventId);
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    if ((ev.creatorTokenHash || ev.passcodeHash) && !isOrganizerAuth(ev, viewerAuth)) {
       return { error: '作成者のみ削除できます', status: 403 };
     }
+    const sql = getSql();
+    await sql`DELETE FROM norn_events WHERE id = ${eventId}`;
+    return { ok: true };
   }
-  delete store.events[eventId];
-  await writeStore(store);
-  return { ok: true };
+
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    const ev = store.events[eventId];
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    if ((ev.creatorTokenHash || ev.passcodeHash) && !isOrganizerAuth(ev, viewerAuth)) {
+      return { error: '作成者のみ削除できます', status: 403 };
+    }
+    delete store.events[eventId];
+    writeLocalStore(store);
+    return { ok: true };
+  });
 }
 
-function isBlockedHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (
-    h === 'localhost' ||
-    h === '::1' ||
-    h.endsWith('.local') ||
-    h.endsWith('.internal') ||
-    h.startsWith('127.') ||
-    h.startsWith('10.') ||
-    h.startsWith('192.168.') ||
-    h.startsWith('169.254.') ||
-    h === '0.0.0.0'
-  ) {
-    return true;
+// ============================================================================
+// Redirect-safe SSRF-hardened iCal URL proxy
+// ============================================================================
+
+function isPrivateIp(ip: string): boolean {
+  const lower = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  if (lower.startsWith('::ffff:')) {
+    return isPrivateIp(lower.slice(7));
   }
-  const m172 = h.match(/^172\.(\d+)\./);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
-  return false;
+  const version = net.isIP(lower);
+  if (version === 4) {
+    const [a, b] = lower.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  if (version === 6) {
+    if (
+      lower === '::' ||
+      lower === '::1' ||
+      lower.startsWith('fc') ||
+      lower.startsWith('fd') ||
+      lower.startsWith('fe8') ||
+      lower.startsWith('fe9') ||
+      lower.startsWith('fea') ||
+      lower.startsWith('feb')
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return true;
 }
 
-export async function fetchIcsUrlSafe(
-  rawUrl: string,
-): Promise<{ ics: string } | { error: string; status: number }> {
-  const normalizedUrl = rawUrl.trim().replace(/^webcal:\/\//i, 'https://');
+async function assertSafeUpstreamUrl(rawUrl: string): Promise<URL | { error: string; status: number }> {
   let parsed: URL;
   try {
-    parsed = new URL(normalizedUrl);
+    parsed = new URL(rawUrl);
   } catch {
     return { error: '有効なURL（https:// または webcal://）を入力してください', status: 400 };
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return { error: 'https:// または webcal:// のカレンダーURLを指定してください', status: 400 };
   }
-  if (isBlockedHost(parsed.hostname)) {
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost')
+  ) {
     return { error: 'ローカルアドレスにはアクセスできません', status: 400 };
   }
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) {
+      return { error: 'プライベートIPにはアクセスできません', status: 400 };
+    }
+    return parsed;
+  }
+  try {
+    const resolved = await dns.lookup(host, { all: true });
+    if (resolved.length === 0 || resolved.some((r) => isPrivateIp(r.address))) {
+      return { error: 'プライベートネットワークへのアクセスは許可されていません', status: 400 };
+    }
+  } catch {
+    return { error: 'カレンダーのホスト名を解決できませんでした', status: 400 };
+  }
+  return parsed;
+}
 
+export async function fetchIcsUrlSafe(
+  rawUrl: string,
+): Promise<{ ics: string } | { error: string; status: number }> {
+  let currentUrl = rawUrl.trim().replace(/^webcal:\/\//i, 'https://');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
+
   try {
-    const upstream = await fetch(parsed.toString(), {
-      signal: controller.signal,
-      headers: {
-        Accept: 'text/calendar, text/plain;q=0.9, */*;q=0.1',
-        'User-Agent': 'norn-calendar-sync/1.0',
-      },
-    });
-    if (!upstream.ok) {
-      return {
-        error: `カレンダーの取得に失敗しました（HTTP ${upstream.status}）。非公開iCal URLが正しいか確認してください。`,
-        status: 502,
-      };
+    for (let hop = 0; hop <= 3; hop++) {
+      const safe = await assertSafeUpstreamUrl(currentUrl);
+      if ('error' in safe) return safe;
+
+      const upstream = await fetch(safe.toString(), {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: {
+          Accept: 'text/calendar, text/plain;q=0.9, */*;q=0.1',
+          'User-Agent': 'norn-calendar-sync/1.1',
+        },
+      });
+
+      if (upstream.status >= 300 && upstream.status < 400) {
+        const loc = upstream.headers.get('location');
+        if (!loc || hop === 3) {
+          return { error: 'カレンダーURLのリダイレクトが多すぎます', status: 502 };
+        }
+        currentUrl = new URL(loc, safe).toString().replace(/^webcal:\/\//i, 'https://');
+        continue;
+      }
+
+      if (!upstream.ok) {
+        return {
+          error: `カレンダーの取得に失敗しました（HTTP ${upstream.status}）。非公開iCal URLが正しいか確認してください。`,
+          status: 502,
+        };
+      }
+
+      const contentLength = Number(upstream.headers.get('content-length') ?? '0');
+      if (contentLength > 5 * 1024 * 1024) {
+        return { error: 'カレンダーデータが大きすぎます（5MB上限）', status: 413 };
+      }
+      const text = await upstream.text();
+      if (text.length > 5 * 1024 * 1024) {
+        return { error: 'カレンダーデータが大きすぎます（5MB上限）', status: 413 };
+      }
+      if (!text.includes('BEGIN:VCALENDAR')) {
+        return {
+          error:
+            'iCal（.ics）形式のデータではありませんでした。Googleカレンダーの「iCal形式の非公開アドレス」を貼り付けてください。',
+          status: 400,
+        };
+      }
+      return { ics: text };
     }
-    const text = await upstream.text();
-    if (text.length > 5 * 1024 * 1024) {
-      return { error: 'カレンダーデータが大きすぎます（5MB上限）', status: 413 };
-    }
-    if (!text.includes('BEGIN:VCALENDAR')) {
-      return {
-        error:
-          'iCal（.ics）形式のデータではありませんでした。Googleカレンダーの「iCal形式の非公開アドレス」を貼り付けてください。',
-        status: 400,
-      };
-    }
-    return { ics: text };
+    return { error: 'カレンダーの取得に失敗しました', status: 502 };
   } catch (err) {
     const msg = err instanceof Error ? err.message : '取得タイムアウト';
     return { error: `カレンダー取得に失敗しました: ${msg}`, status: 502 };
