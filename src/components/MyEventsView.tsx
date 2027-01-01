@@ -1,15 +1,22 @@
 import { GlassButton } from '@glass-hq/liquid-glass/react';
 import {
+  CalendarCheck2,
   Check,
+  ChevronDown,
   Copy,
   Eye,
   EyeOff,
+  HelpCircle,
+  Lock,
   Pencil,
   Plus,
+  Shield,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
+import { getCoverPreset, isUploadedCover } from '../lib/covers';
 import {
   formatCreatedDateLocalized,
   formatDateShortJa,
@@ -17,6 +24,7 @@ import {
 } from '../lib/dates';
 import { useI18n } from '../lib/i18n';
 import { getSavedIdentity, type TrackedRole } from '../lib/localHistory';
+import { useTheme } from '../lib/theme';
 import type { PollSummary, ScheduleGranularity } from '../types';
 import { NornMark } from './NornMark';
 
@@ -38,6 +46,153 @@ interface MyEventsViewProps {
   onCopyUrl: (id: string) => void;
 }
 
+function LandingGuideAndFaq({ compact = false }: { compact?: boolean }) {
+  const { t } = useI18n();
+  const [openFaq, setOpenFaq] = useState<number | null>(compact ? null : 0);
+  const [guideOpen, setGuideOpen] = useState(!compact);
+
+  const steps = [
+    { num: '01', title: t('lp.step1Title'), body: t('lp.step1Body') },
+    { num: '02', title: t('lp.step2Title'), body: t('lp.step2Body') },
+    { num: '03', title: t('lp.step3Title'), body: t('lp.step3Body') },
+  ];
+
+  const features = [
+    { icon: Sparkles, title: t('lp.feat1Title'), body: t('lp.feat1Body') },
+    { icon: CalendarCheck2, title: t('lp.feat2Title'), body: t('lp.feat2Body') },
+    { icon: Shield, title: t('lp.feat3Title'), body: t('lp.feat3Body') },
+    { icon: Lock, title: t('lp.feat4Title'), body: t('lp.feat4Body') },
+  ];
+
+  const faqs = [
+    { q: t('lp.faq1Q'), a: t('lp.faq1A') },
+    { q: t('lp.faq2Q'), a: t('lp.faq2A') },
+    { q: t('lp.faq3Q'), a: t('lp.faq3A') },
+    { q: t('lp.faq4Q'), a: t('lp.faq4A') },
+    { q: t('lp.faq5Q'), a: t('lp.faq5A') },
+  ];
+
+  const content = (
+    <div className="space-y-8">
+      {/* 3-Step Usage */}
+      <section>
+        <h2 className="mb-3.5 text-[14px] font-semibold tracking-[-0.015em] text-[#17161b]">
+          {t('lp.howTitle')}
+        </h2>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {steps.map((s) => (
+            <div
+              key={s.num}
+              className="rounded-[20px] border border-[var(--hairline)] bg-[#fefffd] p-4"
+            >
+              <div className="text-[11px] font-semibold tracking-[0.04em] text-[#8a8d87] tabular-nums">
+                {s.num}
+              </div>
+              <div className="mt-1.5 text-[14px] font-semibold tracking-[-0.015em] text-[#17161b]">
+                {s.title}
+              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[#5e605c]">
+                {s.body}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Feature Highlights */}
+      <section>
+        <h2 className="mb-3.5 text-[14px] font-semibold tracking-[-0.015em] text-[#17161b]">
+          {t('lp.featuresTitle')}
+        </h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {features.map(({ icon: Icon, title, body }) => (
+            <div
+              key={title}
+              className="flex items-start gap-3 rounded-[20px] border border-[var(--hairline)] bg-[#fefffd] p-4"
+            >
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f4f5f2] text-[#17161b]">
+                <Icon className="h-4 w-4" strokeWidth={1.75} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-semibold text-[#17161b]">{title}</div>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-[#5e605c]">
+                  {body}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* FAQ Accordion */}
+      <section>
+        <h2 className="mb-3 text-[14px] font-semibold tracking-[-0.015em] text-[#17161b]">
+          {t('lp.faqTitle')}
+        </h2>
+        <div className="apple-group-card divide-y divide-black/[0.06]">
+          {faqs.map((item, idx) => {
+            const open = openFaq === idx;
+            return (
+              <div key={item.q}>
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setOpenFaq(open ? null : idx)}
+                  className="focus-ring flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.018]"
+                >
+                  <span className="text-[13px] font-medium text-[#17161b]">{item.q}</span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-[#8a8d87] transition-transform duration-200 ${
+                      open ? 'rotate-180 text-[#17161b]' : ''
+                    }`}
+                    strokeWidth={1.75}
+                  />
+                </button>
+                <div className={`accordion-grid ${open ? 'accordion-open' : 'accordion-closed'}`}>
+                  <div className="overflow-hidden">
+                    <p className="px-4 pb-3.5 text-[12.5px] leading-relaxed text-[#5e605c]">
+                      {item.a}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+
+  if (!compact) {
+    return <div className="mt-10">{content}</div>;
+  }
+
+  return (
+    <div className="mt-10 border-t border-[var(--hairline)] pt-6">
+      <button
+        type="button"
+        onClick={() => setGuideOpen((v) => !v)}
+        aria-expanded={guideOpen}
+        className="focus-ring flex w-full cursor-pointer items-center justify-between gap-2 rounded-2xl px-2 py-1.5 text-left text-[13px] font-medium text-[#5e605c] transition-colors hover:text-[#17161b]"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <HelpCircle className="h-4 w-4" strokeWidth={1.75} />
+          <span>{t('lp.compactToggle')}</span>
+        </span>
+        <ChevronDown
+          className={`h-4 w-4 transition-transform duration-200 ${guideOpen ? 'rotate-180' : ''}`}
+          strokeWidth={1.75}
+        />
+      </button>
+      <div className={`accordion-grid ${guideOpen ? 'accordion-open' : 'accordion-closed'}`}>
+        <div className="overflow-hidden">
+          <div className="pt-5">{content}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function MyEventsView({
   items,
   loading,
@@ -50,6 +205,10 @@ export function MyEventsView({
   onCopyUrl,
 }: MyEventsViewProps) {
   const { locale, t } = useI18n();
+  const { resolved: theme } = useTheme();
+  const primaryTint = theme === 'dark' ? '#f4f6f3' : '#17161b';
+  const primaryColor = theme === 'dark' ? '#14151a' : '#fefffd';
+
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -57,6 +216,7 @@ export function MyEventsView({
   const granularityLabel = (g: ScheduleGranularity): string => {
     if (g === 'time') return t('common.granularity.time');
     if (g === 'period') return t('common.granularity.period');
+    if (g === 'custom') return t('common.granularity.custom');
     return t('common.granularity.date');
   };
 
@@ -90,7 +250,6 @@ export function MyEventsView({
 
   return (
     <main className="mx-auto w-full max-w-[760px] px-4 pt-2 pb-16 sm:px-8 sm:pt-4">
-      {/* Top row matching Yotei-kun layout: My Events + New Poll */}
       <div className="mb-5 flex items-center justify-between gap-3">
         <div className="flex items-baseline gap-2">
           <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[#17161b]">
@@ -104,10 +263,10 @@ export function MyEventsView({
         </div>
 
         <GlassButton
-          tint="#17161b"
+          tint={primaryTint}
           style={
             {
-              color: '#fefffd',
+              color: primaryColor,
               '--lg-button-height': '36px',
               '--lg-button-padding': '15px',
             } as React.CSSProperties
@@ -124,211 +283,261 @@ export function MyEventsView({
           {t('common.loading')}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-[24px] border border-black/[0.06] bg-[#fefffd] px-6 py-14 text-center shadow-[0_1px_3px_rgba(23,22,27,0.03)]">
-          <NornMark className="mx-auto h-[28px] w-[42px] text-[#17161b]" />
-          <h2 className="mt-4 text-[17px] font-semibold tracking-[-0.02em] text-[#17161b]">
-            {t('home.emptyTitle')}
-          </h2>
-          <p className="mx-auto mt-1.5 max-w-[380px] text-[13.5px] leading-relaxed text-[#5e605c]">
-            {t('home.emptyBody')}
-          </p>
-          <p className="mt-2 text-[12px] text-[#8a8d87]">{t('home.emptyNote')}</p>
-          <div className="mt-6 flex justify-center">
-            <GlassButton
-              tint="#17161b"
-              style={
-                {
-                  color: '#fefffd',
-                  '--lg-button-height': '40px',
-                  '--lg-button-padding': '20px',
-                } as React.CSSProperties
-              }
-              onClick={onCreateNew}
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.2} />
-              <span className="text-[14px] font-medium">{t('home.emptyCta')}</span>
-            </GlassButton>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {items.map(({ summary, role, creatorToken }) => {
-            const mine = getSavedIdentity(summary.id);
-            const isConfirming = confirmDeleteId === summary.id;
-            const isDeleting = deletingId === summary.id;
-            const isCopied = copiedId === summary.id;
-
-            return (
-              <article
-                key={summary.id}
-                className="rounded-[22px] border border-black/[0.07] bg-[#fefffd] p-5 shadow-[0_1px_3px_rgba(23,22,27,0.03)] transition-colors hover:border-black/[0.11] sm:p-6"
+        <>
+          <div className="rounded-[26px] border border-[var(--hairline)] bg-[#fefffd] px-6 py-12 text-center shadow-[0_1px_3px_rgba(0,0,0,0.03)] sm:px-10 sm:py-14">
+            <NornMark className="mx-auto h-[30px] w-[46px] text-[#17161b]" />
+            <h2 className="mt-4 text-[21px] font-bold tracking-[-0.025em] text-[#17161b] sm:text-[24px]">
+              {t('lp.heroTitle')}
+            </h2>
+            <p className="mx-auto mt-2 max-w-[460px] text-[13.5px] leading-relaxed text-[#5e605c]">
+              {t('home.emptyBody')}
+            </p>
+            <p className="mt-2 text-[12px] text-[#8a8d87]">{t('home.emptyNote')}</p>
+            <div className="mt-6 flex justify-center">
+              <GlassButton
+                tint={primaryTint}
+                style={
+                  {
+                    color: primaryColor,
+                    '--lg-button-height': '42px',
+                    '--lg-button-padding': '22px',
+                  } as React.CSSProperties
+                }
+                onClick={onCreateNew}
               >
-                {/* Title + Role badge */}
-                <div className="flex items-start justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onSelectEvent(summary.id, 'answer')}
-                    className="focus-ring cursor-pointer text-left text-[17px] font-semibold tracking-[-0.02em] text-[#17161b] hover:underline"
-                  >
-                    {summary.title}
-                  </button>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
-                      role === 'creator'
-                        ? 'bg-[#e6f4ec] text-[#1b6b3f]'
-                        : 'bg-[#ebedea] text-[#5e605c]'
-                    }`}
-                  >
-                    {role === 'creator'
-                      ? t('common.role.creator')
-                      : t('common.role.participant')}
-                  </span>
-                </div>
+                <Plus className="h-4 w-4" strokeWidth={2.2} />
+                <span className="text-[14px] font-medium">{t('home.emptyCta')}</span>
+              </GlassButton>
+            </div>
+          </div>
 
-                {/* Date range & Created date */}
-                <div className="mt-1.5 space-y-0.5 text-[13px] tabular-nums">
-                  <div className="flex flex-wrap items-center gap-x-2 text-[#5e605c]">
-                    <span>{formatDateRange(summary)}</span>
-                    <span className="text-[#c6c8c4]">·</span>
-                    <span className="text-[12px] text-[#8a8d87]">
-                      {granularityLabel(summary.granularity)}
-                    </span>
-                  </div>
-                  <div className="text-[12.5px] text-[#8a8d87]">
-                    {t('home.createdAt', {
-                      date: formatCreatedDateLocalized(summary.createdAt, locale),
-                    })}
-                  </div>
-                </div>
+          <LandingGuideAndFaq compact={false} />
+        </>
+      ) : (
+        <>
+          <div className="space-y-4">
+            {items.map(({ summary, role, creatorToken }) => {
+              const mine = getSavedIdentity(summary.id);
+              const isConfirming = confirmDeleteId === summary.id;
+              const isDeleting = deletingId === summary.id;
+              const isCopied = copiedId === summary.id;
+              const coverPreset = getCoverPreset(summary.coverImage);
+              const coverUploaded = isUploadedCover(summary.coverImage);
+              const hasCardCover = Boolean(coverPreset || coverUploaded);
 
-                {/* Status pills */}
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[12px] font-medium text-[#17161b] tabular-nums">
-                    {summary.responseCount > 0
-                      ? t('home.respondedCount', { count: summary.responseCount })
-                      : t('home.noResponses')}
-                  </span>
-                  {mine && (
-                    <span className="rounded-full border border-black/[0.09] px-2.5 py-0.5 text-[11.5px] text-[#5e605c]">
-                      {t('home.answeredAs', { name: mine.name })}
-                    </span>
+              return (
+                <article
+                  key={summary.id}
+                  className="relative overflow-hidden rounded-[22px] border border-[var(--hairline)] bg-[#fefffd] p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition-colors hover:border-[var(--hairline-strong)] sm:p-6"
+                >
+                  {/* Event cover image / preset background layer with crisp right-side fade */}
+                  {hasCardCover && (
+                    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0">
+                      {coverUploaded && summary.coverImage ? (
+                        <img
+                          src={summary.coverImage}
+                          alt=""
+                          className="h-full w-full object-cover object-right"
+                        />
+                      ) : coverPreset ? (
+                        <div
+                          className="h-full w-full"
+                          style={{ background: coverPreset.cssBackground }}
+                        />
+                      ) : null}
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          background:
+                            theme === 'dark'
+                              ? 'linear-gradient(95deg, rgba(21, 23, 29, 0.94) 38%, rgba(21, 23, 29, 0.72) 72%, rgba(21, 23, 29, 0.34) 100%)'
+                              : 'linear-gradient(95deg, rgba(254, 255, 253, 0.95) 38%, rgba(254, 255, 253, 0.68) 72%, rgba(254, 255, 253, 0.24) 100%)',
+                        }}
+                      />
+                    </div>
                   )}
-                  {summary.decidedSlot && (
-                    <span className="rounded-full bg-[#17161b] px-2.5 py-0.5 text-[11.5px] font-medium text-[#fefffd]">
-                      {t('home.decided')}
-                    </span>
-                  )}
-                  {summary.closed && (
-                    <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11.5px] text-[#8a8d87]">
-                      {t('home.closed')}
-                    </span>
-                  )}
-                </div>
 
-                {/* Action strip */}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] pt-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <GlassButton
-                      type="button"
-                      onClick={() => onSelectEvent(summary.id, 'results')}
-                      className="text-[12.5px] font-medium"
-                    >
-                      <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>{t('home.viewResults')}</span>
-                    </GlassButton>
-
-                    <GlassButton
-                      type="button"
-                      onClick={() => onSelectEvent(summary.id, 'answer')}
-                      className="text-[12.5px] font-medium"
-                    >
-                      <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>{mine ? t('home.editAnswer') : t('home.answer')}</span>
-                    </GlassButton>
-
-                    {role === 'creator' && (
-                      <GlassButton
+                  <div className="relative z-10">
+                    {/* Title + Role badge */}
+                    <div className="flex items-start justify-between gap-3">
+                      <button
                         type="button"
-                        onClick={() => onEditEvent(summary.id)}
-                        className="text-[12.5px] font-medium"
+                        onClick={() => onSelectEvent(summary.id, 'answer')}
+                        className="focus-ring cursor-pointer text-left text-[17px] font-semibold tracking-[-0.02em] text-[#17161b] hover:underline"
                       >
-                        <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        <span>{t('home.editEvent')}</span>
-                      </GlassButton>
-                    )}
+                        {summary.title}
+                      </button>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
+                          role === 'creator'
+                            ? 'bg-[#e6f4ec] text-[#1b6b3f]'
+                            : 'bg-[#ebedea] text-[#5e605c]'
+                        }`}
+                      >
+                        {role === 'creator'
+                          ? t('common.role.creator')
+                          : t('common.role.participant')}
+                      </span>
+                    </div>
 
-                    <GlassButton
-                      type="button"
-                      onClick={() => onCopyTemplate(summary.id)}
-                      className="text-[12.5px] font-medium"
-                    >
-                      <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>{t('home.duplicate')}</span>
-                    </GlassButton>
+                    {/* Date range & Created date */}
+                    <div className="mt-1.5 space-y-0.5 text-[13px] tabular-nums">
+                      <div className="flex flex-wrap items-center gap-x-2 text-[#5e605c]">
+                        <span>{formatDateRange(summary)}</span>
+                        <span className="text-[#c6c8c4]">·</span>
+                        <span className="text-[12px] text-[#8a8d87]">
+                          {granularityLabel(summary.granularity)}
+                        </span>
+                      </div>
+                      <div className="text-[12.5px] text-[#8a8d87]">
+                        {t('home.createdAt', {
+                          date: formatCreatedDateLocalized(summary.createdAt, locale),
+                        })}
+                      </div>
+                    </div>
 
-                    {role === 'creator' ? (
-                      isConfirming ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <GlassButton
-                            type="button"
-                            disabled={isDeleting}
-                            style={{ color: '#d93025' }}
-                            onClick={() => void handleDeleteConfirm(summary.id, creatorToken)}
-                            className="text-[12.5px] font-medium"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            <span>
-                              {isDeleting ? t('home.deleting') : t('home.confirmDelete')}
-                            </span>
-                          </GlassButton>
-                          <GlassButton
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="text-[12px]"
-                          >
-                            {t('common.cancel')}
-                          </GlassButton>
-                        </div>
-                      ) : (
+                    {/* Status pills */}
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[12px] font-medium text-[#17161b] tabular-nums">
+                        {summary.responseCount > 0
+                          ? t('home.respondedCount', { count: summary.responseCount })
+                          : t('home.noResponses')}
+                      </span>
+                      {mine?.name && (
+                        <span className="rounded-full border border-[var(--hairline-strong)] bg-[#fefffd]/70 px-2.5 py-0.5 text-[11.5px] text-[#5e605c]">
+                          {t('home.answeredAs', { name: mine.name })}
+                        </span>
+                      )}
+                      {summary.resultsVisibility === 'organizer_only' && (
+                        <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11px] text-[#5e605c]">
+                          {t('poll.badgePrivate')}
+                        </span>
+                      )}
+                      {summary.resultsVisibility === 'anonymous' && (
+                        <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11px] text-[#5e605c]">
+                          {t('poll.badgeAnonymous')}
+                        </span>
+                      )}
+                      {summary.decidedSlot && (
+                        <span className="rounded-full bg-[#17161b] px-2.5 py-0.5 text-[11.5px] font-medium text-[#fefffd]">
+                          {t('home.decided')}
+                        </span>
+                      )}
+                      {summary.closed && (
+                        <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11.5px] text-[#8a8d87]">
+                          {t('home.closed')}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Action strip */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] pt-4">
+                      <div className="flex flex-wrap items-center gap-2">
                         <GlassButton
                           type="button"
-                          style={{ color: '#d93025' }}
-                          onClick={() => setConfirmDeleteId(summary.id)}
+                          onClick={() => onSelectEvent(summary.id, 'results')}
                           className="text-[12.5px] font-medium"
                         >
-                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>{t('common.delete')}</span>
+                          <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          <span>{t('home.viewResults')}</span>
                         </GlassButton>
-                      )
-                    ) : (
+
+                        <GlassButton
+                          type="button"
+                          onClick={() => onSelectEvent(summary.id, 'answer')}
+                          className="text-[12.5px] font-medium"
+                        >
+                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          <span>{mine ? t('home.editAnswer') : t('home.answer')}</span>
+                        </GlassButton>
+
+                        {role === 'creator' && (
+                          <GlassButton
+                            type="button"
+                            onClick={() => onEditEvent(summary.id)}
+                            className="text-[12.5px] font-medium"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            <span>{t('home.editEvent')}</span>
+                          </GlassButton>
+                        )}
+
+                        <GlassButton
+                          type="button"
+                          onClick={() => onCopyTemplate(summary.id)}
+                          className="text-[12.5px] font-medium"
+                        >
+                          <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          <span>{t('home.duplicate')}</span>
+                        </GlassButton>
+
+                        {role === 'creator' ? (
+                          isConfirming ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <GlassButton
+                                type="button"
+                                disabled={isDeleting}
+                                style={{ color: '#d93025' }}
+                                onClick={() => void handleDeleteConfirm(summary.id, creatorToken)}
+                                className="text-[12.5px] font-medium"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                <span>
+                                  {isDeleting ? t('home.deleting') : t('home.confirmDelete')}
+                                </span>
+                              </GlassButton>
+                              <GlassButton
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="text-[12px]"
+                              >
+                                {t('common.cancel')}
+                              </GlassButton>
+                            </div>
+                          ) : (
+                            <GlassButton
+                              type="button"
+                              style={{ color: '#d93025' }}
+                              onClick={() => setConfirmDeleteId(summary.id)}
+                              className="text-[12.5px] font-medium"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              <span>{t('common.delete')}</span>
+                            </GlassButton>
+                          )
+                        ) : (
+                          <GlassButton
+                            type="button"
+                            onClick={() => onHideEvent(summary.id)}
+                            className="text-[12.5px] text-[#5e605c]"
+                          >
+                            <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            <span>{t('home.hide')}</span>
+                          </GlassButton>
+                        )}
+                      </div>
+
                       <GlassButton
                         type="button"
-                        onClick={() => onHideEvent(summary.id)}
-                        className="text-[12.5px] text-[#5e605c]"
+                        aria-label={t('home.copyInviteAria')}
+                        onClick={() => handleCopyClick(summary.id)}
+                        className="lg-round"
                       >
-                        <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        <span>{t('home.hide')}</span>
+                        {isCopied ? (
+                          <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        )}
                       </GlassButton>
-                    )}
+                    </div>
                   </div>
+                </article>
+              );
+            })}
+          </div>
 
-                  <GlassButton
-                    type="button"
-                    aria-label={t('home.copyInviteAria')}
-                    onClick={() => handleCopyClick(summary.id)}
-                    className="lg-round"
-                  >
-                    {isCopied ? (
-                      <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    )}
-                  </GlassButton>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+          <LandingGuideAndFaq compact={true} />
+        </>
       )}
     </main>
   );

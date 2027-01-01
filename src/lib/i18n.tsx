@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { PeriodOption } from '../types';
+import { EXTRA_DICTIONARIES, type ExtraKey } from './i18nExtra';
 
 export type Locale = 'ja' | 'en' | 'zh' | 'zh-TW' | 'ko' | 'es';
 
@@ -490,8 +491,9 @@ const ja = {
   'legal.back': 'マイイベントへ戻る',
 } as const;
 
-export type TranslationKey = keyof typeof ja;
-type Dictionary = Record<TranslationKey, string>;
+export type BaseTranslationKey = keyof typeof ja;
+export type TranslationKey = BaseTranslationKey | ExtraKey;
+type Dictionary = Record<BaseTranslationKey, string>;
 
 const en: Dictionary = {
   'brand.subtitle': 'Scheduling App',
@@ -2278,7 +2280,15 @@ export function translate(
   params?: Record<string, string | number>,
 ): string {
   const dict = DICTIONARIES[locale] ?? DICTIONARIES.en;
-  let text = dict[key] ?? DICTIONARIES.en[key] ?? DICTIONARIES.ja[key] ?? key;
+  const extra = EXTRA_DICTIONARIES[locale] ?? EXTRA_DICTIONARIES.en;
+  let text =
+    (dict as Record<string, string>)[key] ??
+    (extra as Record<string, string>)[key] ??
+    (DICTIONARIES.en as Record<string, string>)[key] ??
+    (EXTRA_DICTIONARIES.en as Record<string, string>)[key] ??
+    (DICTIONARIES.ja as Record<string, string>)[key] ??
+    (EXTRA_DICTIONARIES.ja as Record<string, string>)[key] ??
+    key;
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
