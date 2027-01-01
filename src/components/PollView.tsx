@@ -68,7 +68,7 @@ import { useTheme } from '../lib/theme';
 import type { Availability, CandidateBlock, PollEvent, PollResponse } from '../types';
 import { CalendarImportPanel } from './CalendarImportPanel';
 import { CustomSlotsGrid } from './CustomSlotsGrid';
-import { GooeyTabItem, GooeyTabs } from './gooey';
+import { GooeyMorphCard, GooeyTabItem, GooeyTabs, type GooeyMorphItem } from './gooey';
 import { LiquidCalendar, type HeatmapFilter } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 import { QrShareDialog } from './QrShareDialog';
@@ -861,6 +861,78 @@ export function PollView({
           ? t('common.granularity.custom')
           : t('common.granularity.minutes', { minutes: event.timeConfig.stepMinutes });
 
+  const showTopCandidatesMorph =
+    viewMode === 'results' && !event.resultsRestricted && topBlocks.length > 0;
+
+  const pollQuickMorphItems = useMemo<GooeyMorphItem[]>(() => {
+    if (showTopCandidatesMorph) {
+      return topBlocks.slice(0, 5).map((blk) => ({
+        id: blk.id,
+        label: blk.label,
+        detail:
+          blk.maybeCount > 0
+            ? `○${blk.okCount} △${blk.maybeCount}`
+            : `○${blk.okCount}`,
+        active: inspectedBlockId === blk.id,
+        onSelect: () => {
+          setInspectedBlockId(blk.id);
+          if (event.granularity === 'date' && blk.date) {
+            setMonth(blk.date.slice(0, 7));
+          }
+        },
+      }));
+    }
+
+    const actions: GooeyMorphItem[] = [
+      {
+        id: 'copy-answer',
+        label: t('poll.quickCopyAnswer'),
+        onSelect: () => onCopyUrl('answer'),
+      },
+      {
+        id: 'copy-invite',
+        label: t('poll.quickCopyInvite'),
+        onSelect: () => void copyPlainText(inviteMessage, t('qr.toastCopiedInvite')),
+      },
+      {
+        id: 'open-qr',
+        label: t('poll.quickOpenQr'),
+        onSelect: onOpenQr,
+      },
+      {
+        id: 'switch-view',
+        label:
+          viewMode === 'answer'
+            ? t('poll.quickViewResults')
+            : t('poll.quickViewAnswer'),
+        onSelect: () => onViewModeChange(viewMode === 'answer' ? 'results' : 'answer'),
+      },
+    ];
+
+    if (isOrganizer || event.hasPasscode) {
+      actions.push({
+        id: 'edit-event',
+        label: t('poll.quickEditEvent'),
+        onSelect: onEditEvent,
+      });
+    }
+    return actions;
+  }, [
+    showTopCandidatesMorph,
+    topBlocks,
+    inspectedBlockId,
+    event.granularity,
+    event.hasPasscode,
+    isOrganizer,
+    viewMode,
+    inviteMessage,
+    onCopyUrl,
+    onOpenQr,
+    onViewModeChange,
+    onEditEvent,
+    t,
+  ]);
+
   return (
     <main className="mx-auto flex w-full max-w-[1160px] flex-1 flex-col px-4 pb-12 sm:px-8 lg:min-h-0 lg:overflow-hidden lg:pt-4 lg:pb-3">
       <div className="flex flex-1 flex-col gap-7 lg:min-h-0 lg:flex-row lg:items-stretch lg:gap-7">
@@ -1054,26 +1126,41 @@ export function PollView({
               </div>
             )}
           <div className="mb-3 flex flex-col gap-2 sm:mb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-1">
-            <GooeyTabs
-              glass
-              kind="tabs"
-              size="lg"
-              aria-label={t('poll.modeSwitchAria')}
-              value={viewMode}
-              onValueChange={(v) => onViewModeChange(v as 'answer' | 'results')}
-              className="w-full sm:w-auto"
-            >
-              <GooeyTabItem value="answer">
-                {editingResponseId ? t('poll.tabEditAnswer') : t('poll.tabAnswer')}
-              </GooeyTabItem>
-              <GooeyTabItem value="results">
-                <span>{t('poll.tabResults')}</span>
-                <span className="ml-0.5 text-[12px] opacity-65 tabular-nums">
-                  {event.responseCount}
-                </span>
-              </GooeyTabItem>
-            </GooeyTabs>
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <GooeyTabs
+                glass
+                kind="tabs"
+                size="lg"
+                aria-label={t('poll.modeSwitchAria')}
+                value={viewMode}
+                onValueChange={(v) => onViewModeChange(v as 'answer' | 'results')}
+                className="flex-1 sm:flex-none"
+              >
+                <GooeyTabItem value="answer">
+                  {editingResponseId ? t('poll.tabEditAnswer') : t('poll.tabAnswer')}
+                </GooeyTabItem>
+                <GooeyTabItem value="results">
+                  <span>{t('poll.tabResults')}</span>
+                  <span className="ml-0.5 text-[12px] opacity-65 tabular-nums">
+                    {event.responseCount}
+                  </span>
+                </GooeyTabItem>
+              </GooeyTabs>
 
+              <GooeyMorphCard
+                title={showTopCandidatesMorph ? t('poll.quickTopTitle') : t('poll.quickTitle')}
+                ariaLabel={t('poll.quickAria')}
+                closeAriaLabel={t('common.close')}
+                items={pollQuickMorphItems}
+                emptyText={t('poll.quickEmptyTop')}
+                align="end"
+                triggerSize={38}
+                cardWidth={280}
+                className="sm:hidden"
+              />
+            </div>
+
+            <div className="flex w-full items-center justify-between gap-2 sm:w-auto">
             {viewMode === 'answer' ? (
               event.allowMaybe ? (
                 <GooeyTabs
@@ -1142,6 +1229,19 @@ export function PollView({
                 </GooeyTabs>
               </div>
             ) : null}
+
+            <GooeyMorphCard
+              title={showTopCandidatesMorph ? t('poll.quickTopTitle') : t('poll.quickTitle')}
+              ariaLabel={t('poll.quickAria')}
+              closeAriaLabel={t('common.close')}
+              items={pollQuickMorphItems}
+              emptyText={t('poll.quickEmptyTop')}
+              align="end"
+              triggerSize={38}
+              cardWidth={284}
+              className="hidden sm:inline-block"
+            />
+            </div>
           </div>
 
           {/* Centerpiece Surface */}

@@ -54,7 +54,7 @@ import { CalendarImportPanel } from './CalendarImportPanel';
 import { CoverPicker } from './CoverPicker';
 import { CustomSlotsGrid } from './CustomSlotsGrid';
 import { GlassTimePicker } from './GlassTimePicker';
-import { GooeyTabItem, GooeyTabs } from './gooey';
+import { GooeyMorphCard, GooeyTabItem, GooeyTabs, type GooeyMorphItem } from './gooey';
 import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 
@@ -589,6 +589,55 @@ export function CreateEventView({
     handleCalendarMarksChange(next);
   };
 
+  const quickMorphItems = useMemo<GooeyMorphItem[]>(() => {
+    const allMonth = getMonthDates(month);
+    const weekendSet = new Set(getMonthWeekends(month));
+    const weekdays = allMonth.filter((d) => !weekendSet.has(d));
+    const next7 = Array.from({ length: 7 }, (_, i) => addDaysFromToday(i));
+
+    const items: GooeyMorphItem[] = [
+      {
+        id: 'weekends',
+        label: t('create.quickWeekends'),
+        onSelect: () => applyPreset(getMonthWeekends(month)),
+      },
+      {
+        id: 'weekdays',
+        label: t('create.quickWeekdays'),
+        onSelect: () => applyPreset(weekdays),
+      },
+      {
+        id: 'next7',
+        label: t('create.quickNext7'),
+        onSelect: () => {
+          setMonth(next7[0].slice(0, 7));
+          applyPreset(next7);
+        },
+      },
+      {
+        id: 'all-month',
+        label: t('create.quickAllMonth'),
+        onSelect: () => applyPreset(allMonth),
+      },
+      {
+        id: 'deadline',
+        label: t('create.quickDeadline'),
+        onSelect: () => togglePickingDeadline(),
+      },
+    ];
+    if (selectedDates.length > 0 || customSlots.length > 0) {
+      items.push({
+        id: 'clear',
+        label: t('create.quickClear'),
+        onSelect: () => {
+          setCandidateMarks({});
+          setCustomSlots([]);
+        },
+      });
+    }
+    return items;
+  }, [month, selectedDates.length, customSlots.length, candidateMarks, t]);
+
   const removeCandidateDate = (iso: string) => {
     const next = { ...candidateMarks };
     delete next[iso];
@@ -782,22 +831,33 @@ export function CreateEventView({
               )}
 
               {leftTab === 'dates' && !pickingDeadline && (
-                <GlassGroup spacing={6} className="inline-flex items-center gap-2">
-                  <GlassButton
-                    type="button"
-                    onClick={() => applyPreset(getMonthWeekends(month))}
-                    className="text-[12px] font-medium"
-                  >
-                    {t('create.presetWeekends')}
-                  </GlassButton>
-                  <GlassButton
-                    type="button"
-                    onClick={() => applyPreset(getMonthDates(month))}
-                    className="text-[12px] font-medium"
-                  >
-                    {t('create.presetAllMonth')}
-                  </GlassButton>
-                </GlassGroup>
+                <div className="ml-auto inline-flex items-center gap-2">
+                  <GlassGroup spacing={6} className="hidden items-center gap-2 sm:inline-flex">
+                    <GlassButton
+                      type="button"
+                      onClick={() => applyPreset(getMonthWeekends(month))}
+                      className="text-[12px] font-medium"
+                    >
+                      {t('create.presetWeekends')}
+                    </GlassButton>
+                    <GlassButton
+                      type="button"
+                      onClick={() => applyPreset(getMonthDates(month))}
+                      className="text-[12px] font-medium"
+                    >
+                      {t('create.presetAllMonth')}
+                    </GlassButton>
+                  </GlassGroup>
+                  <GooeyMorphCard
+                    title={t('create.quickTitle')}
+                    ariaLabel={t('create.quickAria')}
+                    closeAriaLabel={t('common.close')}
+                    items={quickMorphItems}
+                    align="end"
+                    triggerSize={36}
+                    cardWidth={276}
+                  />
+                </div>
               )}
             </div>
 

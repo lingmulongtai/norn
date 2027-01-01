@@ -35,7 +35,12 @@ import { useI18n } from '../lib/i18n';
 import { getSavedIdentity, type TrackedRole } from '../lib/localHistory';
 import { useTheme } from '../lib/theme';
 import type { PollSummary, ScheduleGranularity } from '../types';
-import { GooeySearchBar, type GooeySearchItem } from './gooey';
+import {
+  GooeyMorphCard,
+  GooeySearchBar,
+  type GooeyMorphItem,
+  type GooeySearchItem,
+} from './gooey';
 import { NornMark } from './NornMark';
 
 export interface MyEventItem {
@@ -253,6 +258,28 @@ export function MyEventsView({
     [filteredItems, t],
   );
 
+  const quickMorphItems = useMemo<GooeyMorphItem[]>(() => {
+    const list: GooeyMorphItem[] = [
+      {
+        id: 'create-new',
+        label: t('home.quickNew'),
+        onSelect: onCreateNew,
+      },
+    ];
+    for (const { summary } of items.slice(0, 4)) {
+      list.push({
+        id: `ev-${summary.id}`,
+        label: summary.title,
+        detail:
+          summary.responseCount > 0
+            ? t('home.respondedCount', { count: summary.responseCount })
+            : t('home.noResponses'),
+        onSelect: () => onSelectEvent(summary.id, 'answer'),
+      });
+    }
+    return list;
+  }, [items, onCreateNew, onSelectEvent, t]);
+
   const granularityLabel = (g: ScheduleGranularity): string => {
     if (g === 'time') return t('common.granularity.time');
     if (g === 'period') return t('common.granularity.period');
@@ -302,20 +329,31 @@ export function MyEventsView({
           )}
         </div>
 
-        <GlassButton
-          tint={primaryTint}
-          style={
-            {
-              color: primaryColor,
-              '--lg-button-height': '36px',
-              '--lg-button-padding': '15px',
-            } as React.CSSProperties
-          }
-          onClick={onCreateNew}
-        >
-          <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-          <span className="text-[13px] font-medium">{t('home.createBtn')}</span>
-        </GlassButton>
+        <div className="flex items-center gap-2">
+          <GooeyMorphCard
+            title={t('home.quickTitle')}
+            ariaLabel={t('home.quickAria')}
+            closeAriaLabel={t('common.close')}
+            items={quickMorphItems}
+            align="end"
+            triggerSize={36}
+            cardWidth={276}
+          />
+          <GlassButton
+            tint={primaryTint}
+            style={
+              {
+                color: primaryColor,
+                '--lg-button-height': '36px',
+                '--lg-button-padding': '15px',
+              } as React.CSSProperties
+            }
+            onClick={onCreateNew}
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
+            <span className="text-[13px] font-medium">{t('home.createBtn')}</span>
+          </GlassButton>
+        </div>
       </div>
 
       {loading && items.length === 0 ? (
