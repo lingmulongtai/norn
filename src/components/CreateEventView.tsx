@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  Globe,
   Lock,
   Minus,
   Plus,
@@ -20,10 +21,18 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createEventApi, updateEventApi } from '../lib/api';
 import {
+  buildBusyMap,
+  computeAutoFillFreeMarks,
+  formatExternalEventTime,
+} from '../lib/calendarSync';
+import {
   buildTimeRows,
+  COMMON_TIMEZONES,
   formatDateShortJa,
   formatDeadlineJa,
   formatDeadlineShortJa,
+  formatTimeZoneShort,
+  getBrowserTimeZone,
   getMonthDates,
   getMonthWeekends,
   minutesToHHMM,
@@ -31,13 +40,20 @@ import {
   toIsoDate,
 } from '../lib/dates';
 import { getDefaultPeriods, getPhotoPeriods, useI18n } from '../lib/i18n';
+import type { ExternalCalendarEvent } from '../lib/icsParser';
+import { useTheme } from '../lib/theme';
 import type {
   Availability,
+  CustomSlotOption,
   PeriodOption,
   PollEvent,
+  ResultsVisibility,
   ScheduleGranularity,
   TimeConfig,
 } from '../types';
+import { CalendarImportPanel } from './CalendarImportPanel';
+import { CoverPicker } from './CoverPicker';
+import { CustomSlotsGrid } from './CustomSlotsGrid';
 import { GlassTimePicker } from './GlassTimePicker';
 import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
@@ -47,6 +63,7 @@ interface CreateEventViewProps {
   creatorToken?: string;
   initialTemplate?: PollEvent | null;
   onClearTemplate?: () => void;
+  onCoverPreviewChange?: (cover: string | null) => void;
   onCreated?: (event: PollEvent, creatorToken: string) => void;
   onUpdated?: (event: PollEvent) => void;
   onCancelEdit?: () => void;
@@ -95,11 +112,16 @@ function splitDeadline(raw: string | null | undefined): { date: string; time: st
   return { date, time };
 }
 
+function makeCustomSlotId(): string {
+  return `c-${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 5)}`;
+}
+
 export function CreateEventView({
   editingEvent = null,
   creatorToken,
   initialTemplate = null,
   onClearTemplate,
+  onCoverPreviewChange,
   onCreated,
   onUpdated,
   onCancelEdit,
@@ -107,10 +129,14 @@ export function CreateEventView({
   onToast,
 }: CreateEventViewProps) {
   const { locale, t } = useI18n();
+  const { resolved: theme } = useTheme();
   const isEditMode = Boolean(editingEvent);
   const seed = editingEvent ?? initialTemplate;
   const initialDeadline = splitDeadline(editingEvent?.deadline);
-  const granularityLocked = Boolean(editingEvent && editingEvent.responses.length > 0);
+  const granularityLocked = Boolean(editingEvent && editingEvent.responseCount > 0);
+
+  const primaryTint = theme === 'dark' ? '#f4f6f3' : '#17161b';
+  const primaryColor = theme === 'dark' ? '#14151a' : '#fefffd';
 
   const [initialSeedTitle, setInitialSeedTitle] = useState(() =>
     editingEvent
@@ -124,6 +150,9 @@ export function CreateEventView({
       ? seed.timeConfig.periods.map((p) => ({ ...p }))
       : getDefaultPeriods(locale),
   );
+  const [initialSeedCustomSlots, setInitialSeedCustomSlots] = useState<CustomSlotOption[]>(
+    () => (seed?.timeConfig.customSlots ?? []).map((s) => ({ ...s })),
+  );
 
   const [month, setMonth] = useState<string>(
     () => seed?.defaultMonth ?? getCurrentMonthIso(),
@@ -136,8 +165,13 @@ export function CreateEventView({
   const [candidateMarks, setCandidateMarks] = useState<Record<string, Availability>>(() =>
     seed ? marksFromDates(seed.candidateDates) : {},
   );
+  const [customSlots, setCustomSlots] = useState<CustomSlotOption[]>(() =>
+    initialSeedCustomSlots.map((s) => ({ ...s })),
+  );
+  const [defaultCustomStart, setDefaultCustomStart] = useState('19:00');
+  const [defaultCustomEnd, setDefaultCustomEnd] = useState('21:00');
 
-  // Preview tab when time/period granularity is selected
+  // Preview tab when time/period/custom granularity is selected
   const [leftTab, setLeftTab] = useState<'dates' | 'preview'>('dates');
   const [previewMarks, setPreviewMarks] = useState<Record<string, Availability>>({});
 
@@ -154,13 +188,43 @@ export function CreateEventView({
   const [periods, setPeriods] = useState<PeriodOption[]>(() =>
     initialSeedPeriods.map((p) => ({ ...p })),
   );
+  const [timeZone, setTimeZone] = useState<string>(
+    () => seed?.timeZone || getBrowserTimeZone(),
+  );
+
+  // Background cover image
+  const [coverImage, setCoverImage] = useState<string | null>(
+    () => seed?.coverImage ?? null,
+  );
+
+  // Privacy & Response options (linked: turning off showResults automatically hides anonymize)
+  const [showResultsToParticipants, setShowResultsToParticipants] = useState<boolean>(
+    () => (seed?.resultsVisibility ?? 'public') !== 'organizer_only',
+  );
+  const [anonymizeResponses, setAnonymizeResponses] = useState<boolean>(
+    () => seed?.resultsVisibility === 'anonymous',
+  );
+  const [allowMultipleResponses, setAllowMultipleResponses] = useState<boolean>(
+    () => seed?.allowMultipleResponses ?? true,
+  );
+
+  // Organizer calendar overlay while picking candidate dates
+  const [importedEvents, setImportedEvents] = useState<ExternalCalendarEvent[]>([]);
+  const [importedSource, setImportedSource] = useState<string | null>(null);
+  const [bufferMinutes, setBufferMinutes] = useState<number>(0);
+  const [treatAllDayAsBusy, setTreatAllDayAsBusy] = useState<boolean>(true);
+  const [hoveredBusyKey, setHoveredBusyKey] = useState<string | null>(null);
 
   // Advanced options
   const calendarSectionRef = useRef<HTMLElement | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(editingEvent?.deadline));
-  const [advancedSettledOpen, setAdvancedSettledOpen] = useState(() =>
-    Boolean(editingEvent?.deadline),
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    Boolean(
+      editingEvent?.deadline ||
+        editingEvent?.coverImage ||
+        (editingEvent?.resultsVisibility && editingEvent.resultsVisibility !== 'public'),
+    ),
   );
+  const [advancedSettledOpen, setAdvancedSettledOpen] = useState(() => advancedOpen);
   const [allowMaybe, setAllowMaybe] = useState(() => seed?.allowMaybe ?? true);
   const [deadlineDate, setDeadlineDate] = useState(() => initialDeadline.date);
   const [deadlineTime, setDeadlineTime] = useState(() => initialDeadline.time);
@@ -170,6 +234,20 @@ export function CreateEventView({
   const [submitting, setSubmitting] = useState(false);
 
   const deadlineValue = deadlineDate ? `${deadlineDate}T${deadlineTime}` : '';
+
+  const resultsVisibility: ResultsVisibility = !showResultsToParticipants
+    ? 'organizer_only'
+    : anonymizeResponses
+      ? 'anonymous'
+      : 'public';
+
+  // Live preview event cover image behind the entire studio
+  useEffect(() => {
+    onCoverPreviewChange?.(coverImage);
+    return () => {
+      onCoverPreviewChange?.(null);
+    };
+  }, [coverImage, onCoverPreviewChange]);
 
   useEffect(() => {
     if (!advancedOpen) {
@@ -190,6 +268,9 @@ export function CreateEventView({
     const parts: string[] = [
       allowMaybe ? t('create.summaryMaybeOn') : t('create.summaryMaybeOff'),
     ];
+    if (resultsVisibility === 'organizer_only') parts.push(t('create.summaryPrivate'));
+    else if (resultsVisibility === 'anonymous') parts.push(t('create.summaryAnon'));
+    if (coverImage) parts.push(t('create.summaryCover'));
     if (deadlineValue) {
       parts.push(
         t('create.summaryDeadline', {
@@ -199,7 +280,7 @@ export function CreateEventView({
     }
     if (!isEditMode && passcode.trim()) parts.push(t('create.summaryPasscode'));
     return parts.join(' · ');
-  }, [allowMaybe, deadlineValue, passcode, isEditMode, locale, t]);
+  }, [allowMaybe, resultsVisibility, coverImage, deadlineValue, passcode, isEditMode, locale, t]);
 
   // Re-sync if editingEvent or copy template changes
   useEffect(() => {
@@ -211,18 +292,26 @@ export function CreateEventView({
     const nextPeriods = nextSeed.timeConfig.periods.length
       ? nextSeed.timeConfig.periods.map((p) => ({ ...p }))
       : getDefaultPeriods(locale);
+    const nextCustom = (nextSeed.timeConfig.customSlots ?? []).map((s) => ({ ...s }));
     setInitialSeedTitle(nextTitle);
     setInitialSeedPeriods(nextPeriods);
+    setInitialSeedCustomSlots(nextCustom);
     setMonth(nextSeed.defaultMonth);
     setTitle(nextTitle);
     setDescription(nextSeed.description);
     setGranularity(nextSeed.granularity);
     setCandidateMarks(marksFromDates(nextSeed.candidateDates));
+    setCustomSlots(nextCustom.map((s) => ({ ...s })));
     setStartMinute(nextSeed.timeConfig.startMinute);
     setEndMinute(nextSeed.timeConfig.endMinute);
     setStepMinutes(nextSeed.timeConfig.stepMinutes);
     setPeriods(nextPeriods.map((p) => ({ ...p })));
+    setTimeZone(nextSeed.timeZone || getBrowserTimeZone());
     setAllowMaybe(nextSeed.allowMaybe);
+    setCoverImage(nextSeed.coverImage ?? null);
+    setShowResultsToParticipants((nextSeed.resultsVisibility ?? 'public') !== 'organizer_only');
+    setAnonymizeResponses(nextSeed.resultsVisibility === 'anonymous');
+    setAllowMultipleResponses(nextSeed.allowMultipleResponses ?? true);
     if (editingEvent) {
       const dl = splitDeadline(editingEvent.deadline);
       setDeadlineDate(dl.date);
@@ -233,19 +322,77 @@ export function CreateEventView({
   }, [editingEvent, initialTemplate]);
 
   const selectedDates = useMemo(
-    () => Object.keys(candidateMarks).sort(),
-    [candidateMarks],
+    () =>
+      granularity === 'custom'
+        ? Array.from(new Set(customSlots.map((s) => s.date))).sort()
+        : Object.keys(candidateMarks).sort(),
+    [granularity, customSlots, candidateMarks],
   );
+
+  // Sync candidateMarks changes into customSlots when in 'custom' mode
+  const handleCalendarMarksChange = (nextMarks: Record<string, Availability>) => {
+    setCandidateMarks(nextMarks);
+    if (granularity === 'custom') {
+      const nextDates = new Set(Object.keys(nextMarks));
+      setCustomSlots((prev) => {
+        const kept = prev.filter((s) => nextDates.has(s.date));
+        const existingDates = new Set(kept.map((s) => s.date));
+        const added: CustomSlotOption[] = [];
+        for (const d of Array.from(nextDates).sort()) {
+          if (!existingDates.has(d)) {
+            added.push({
+              id: makeCustomSlotId(),
+              date: d,
+              start: defaultCustomStart,
+              end: defaultCustomEnd,
+            });
+          }
+        }
+        return [...kept, ...added].sort((a, b) =>
+          a.date !== b.date
+            ? a.date.localeCompare(b.date)
+            : (a.start ?? '').localeCompare(b.start ?? ''),
+        );
+      });
+    }
+  };
+
+  const addCustomSlotForDate = (dateIso: string) => {
+    if (customSlots.length >= 40) return;
+    setCustomSlots((prev) =>
+      [
+        ...prev,
+        {
+          id: makeCustomSlotId(),
+          date: dateIso,
+          start: defaultCustomStart,
+          end: defaultCustomEnd,
+        },
+      ].sort((a, b) =>
+        a.date !== b.date
+          ? a.date.localeCompare(b.date)
+          : (a.start ?? '').localeCompare(b.start ?? ''),
+      ),
+    );
+    setCandidateMarks((prev) => ({ ...prev, [dateIso]: 'ok' }));
+  };
+
+  const updateCustomSlot = (id: string, patch: Partial<CustomSlotOption>) => {
+    setCustomSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
+
+  const removeCustomSlot = (id: string) => {
+    setCustomSlots((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      const remainingDates = new Set(next.map((s) => s.date));
+      setCandidateMarks(marksFromDates(Array.from(remainingDates)));
+      return next;
+    });
+  };
 
   const baselineSnapshot = useMemo(() => {
     const src = editingEvent ?? initialTemplate;
     const dl = splitDeadline(editingEvent?.deadline);
-    const basePeriods = initialSeedPeriods.map((p) => ({
-      id: p.id,
-      label: p.label,
-      start: p.start ?? '',
-      end: p.end ?? '',
-    }));
     return JSON.stringify({
       title: initialSeedTitle,
       description: src?.description ?? '',
@@ -254,12 +401,17 @@ export function CreateEventView({
       startMinute: src?.timeConfig.startMinute ?? 10 * 60,
       endMinute: src?.timeConfig.endMinute ?? 21 * 60,
       stepMinutes: src?.timeConfig.stepMinutes ?? 60,
-      periods: basePeriods,
+      periods: initialSeedPeriods,
+      customSlots: initialSeedCustomSlots,
+      timeZone: src?.timeZone || getBrowserTimeZone(),
       allowMaybe: src?.allowMaybe ?? true,
       deadline: dl.date ? `${dl.date}T${dl.time}` : '',
+      resultsVisibility: src?.resultsVisibility ?? 'public',
+      allowMultipleResponses: src?.allowMultipleResponses ?? true,
+      coverImage: src?.coverImage ?? null,
       passcode: '',
     });
-  }, [editingEvent, initialTemplate, initialSeedTitle, initialSeedPeriods]);
+  }, [editingEvent, initialTemplate, initialSeedTitle, initialSeedPeriods, initialSeedCustomSlots]);
 
   const currentSnapshot = useMemo(
     () =>
@@ -271,14 +423,14 @@ export function CreateEventView({
         startMinute,
         endMinute,
         stepMinutes,
-        periods: periods.map((p) => ({
-          id: p.id,
-          label: p.label,
-          start: p.start ?? '',
-          end: p.end ?? '',
-        })),
+        periods,
+        customSlots,
+        timeZone,
         allowMaybe,
         deadline: deadlineValue,
+        resultsVisibility,
+        allowMultipleResponses,
+        coverImage,
         passcode: isEditMode ? '' : passcode,
       }),
     [
@@ -290,8 +442,13 @@ export function CreateEventView({
       endMinute,
       stepMinutes,
       periods,
+      customSlots,
+      timeZone,
       allowMaybe,
       deadlineValue,
+      resultsVisibility,
+      allowMultipleResponses,
+      coverImage,
       isEditMode,
       passcode,
     ],
@@ -330,7 +487,6 @@ export function CreateEventView({
       if (next) {
         if (leftTab !== 'dates') setLeftTab('dates');
         if (deadlineDate) setMonth(deadlineDate.slice(0, 7));
-        // On narrow screens where calendar sits above the form, scroll calendar gently into view
         if (window.innerWidth < 1024) {
           calendarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
@@ -341,9 +497,7 @@ export function CreateEventView({
 
   const handleSelectDeadlineDate = (iso: string) => {
     setDeadlineDate(iso);
-    if (iso) {
-      setMonth(iso.slice(0, 7));
-    }
+    if (iso) setMonth(iso.slice(0, 7));
   };
 
   const timeConfig: TimeConfig = useMemo(
@@ -352,12 +506,51 @@ export function CreateEventView({
       endMinute: Math.max(startMinute + stepMinutes, endMinute),
       stepMinutes,
       periods,
+      customSlots,
     }),
-    [startMinute, endMinute, stepMinutes, periods],
+    [startMinute, endMinute, stepMinutes, periods, customSlots],
   );
 
+  // Synthetic PollEvent used for organizer personal calendar overlay on Create page
+  const syntheticDraftEvent = useMemo<PollEvent>(
+    () => ({
+      id: 'draft',
+      title: title || 'draft',
+      description,
+      granularity: 'date',
+      timeConfig,
+      candidateDates: [],
+      defaultMonth: month,
+      timeZone,
+      allowMaybe,
+      deadline: null,
+      closed: false,
+      decidedSlot: null,
+      resultsVisibility,
+      allowMultipleResponses,
+      coverImage,
+      hasPasscode: false,
+      createdAt: new Date().toISOString(),
+      responses: [],
+      responseCount: 0,
+    }),
+    [title, description, timeConfig, month, timeZone, allowMaybe, resultsVisibility, allowMultipleResponses, coverImage],
+  );
+
+  const organizerBusyMap = useMemo(
+    () =>
+      buildBusyMap(syntheticDraftEvent, importedEvents, {
+        bufferMinutes: 0,
+        treatAllDayAsBusy,
+        extraMonth: month,
+      }),
+    [syntheticDraftEvent, importedEvents, treatAllDayAsBusy, month],
+  );
+
+  const hoveredBusyEvents = hoveredBusyKey ? organizerBusyMap.get(hoveredBusyKey) ?? null : null;
+
   const slotCountPerDay = useMemo(() => {
-    if (granularity === 'date') return 1;
+    if (granularity === 'date' || granularity === 'custom') return 1;
     return buildTimeRows(granularity, timeConfig, locale).length;
   }, [granularity, timeConfig, locale]);
 
@@ -367,16 +560,22 @@ export function CreateEventView({
     [startMinute],
   );
 
+  const tzOptions = useMemo(() => {
+    const list = new Set<string>(COMMON_TIMEZONES);
+    if (timeZone) list.add(timeZone);
+    return Array.from(list);
+  }, [timeZone]);
+
   const applyPreset = (dates: string[]) => {
     const next = { ...candidateMarks };
     for (const d of dates) next[d] = 'ok';
-    setCandidateMarks(next);
+    handleCalendarMarksChange(next);
   };
 
   const removeCandidateDate = (iso: string) => {
     const next = { ...candidateMarks };
     delete next[iso];
-    setCandidateMarks(next);
+    handleCalendarMarksChange(next);
   };
 
   const updatePeriod = (idx: number, patch: Partial<PeriodOption>) => {
@@ -405,7 +604,50 @@ export function CreateEventView({
     setGranularity(nextG);
     setPreviewMarks({});
     if (nextG === 'date') setLeftTab('dates');
+    if (nextG === 'custom' && customSlots.length === 0 && Object.keys(candidateMarks).length > 0) {
+      setCustomSlots(
+        Object.keys(candidateMarks)
+          .sort()
+          .map((d) => ({
+            id: makeCustomSlotId(),
+            date: d,
+            start: defaultCustomStart,
+            end: defaultCustomEnd,
+          })),
+      );
+    }
   };
+
+  const handleAutoPickFreeDays = () => {
+    const freeMarks = computeAutoFillFreeMarks(syntheticDraftEvent, organizerBusyMap, month);
+    handleCalendarMarksChange(freeMarks);
+    onToast(
+      t('poll.toastAutoFilled', {
+        count: Object.keys(freeMarks).length,
+        unit: t('common.unit.day'),
+      }),
+    );
+  };
+
+  const handlePruneBusyDays = () => {
+    let removed = 0;
+    const next: Record<string, Availability> = {};
+    for (const [k, v] of Object.entries(candidateMarks)) {
+      if (organizerBusyMap.has(k)) removed++;
+      else next[k] = v;
+    }
+    if (removed === 0) {
+      onToast(t('poll.toastNoOverlap'));
+      return;
+    }
+    handleCalendarMarksChange(next);
+    onToast(t('poll.toastPruned', { count: removed, unit: t('common.unit.day') }));
+  };
+
+  const canSubmit =
+    Boolean(title.trim()) &&
+    (granularity === 'date' ||
+      (granularity === 'custom' ? customSlots.length > 0 : selectedDates.length > 0));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -413,7 +655,12 @@ export function CreateEventView({
       onToast(t('create.toastNeedTitle'));
       return;
     }
-    if (granularity !== 'date' && selectedDates.length === 0) {
+    if (granularity === 'custom' && customSlots.length === 0) {
+      onToast(t('create.toastNeedDates'));
+      setLeftTab('dates');
+      return;
+    }
+    if (granularity !== 'date' && granularity !== 'custom' && selectedDates.length === 0) {
       onToast(t('create.toastNeedDates'));
       setLeftTab('dates');
       return;
@@ -428,8 +675,12 @@ export function CreateEventView({
           timeConfig,
           candidateDates: selectedDates,
           defaultMonth: selectedDates[0]?.slice(0, 7) ?? month,
+          timeZone,
           allowMaybe,
           deadline: deadlineValue || null,
+          resultsVisibility,
+          allowMultipleResponses,
+          coverImage,
           passcode: passcode.trim() || undefined,
           creatorToken,
         });
@@ -443,8 +694,12 @@ export function CreateEventView({
           timeConfig,
           candidateDates: selectedDates,
           defaultMonth: selectedDates[0]?.slice(0, 7) ?? month,
+          timeZone,
           allowMaybe,
           deadline: deadlineValue || null,
+          resultsVisibility,
+          allowMultipleResponses,
+          coverImage,
           passcode: passcode.trim() || undefined,
         });
         onClearTemplate?.();
@@ -467,16 +722,16 @@ export function CreateEventView({
   return (
     <main className="mx-auto w-full max-w-[1060px] px-4 pt-1 pb-16 sm:px-8">
       <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-10">
-        {/* Left: Double-Bezel Liquid Calendar (or Live Time-Grid Preview) */}
+        {/* Left: Double-Bezel Liquid Calendar (or Live Preview) */}
         <section ref={calendarSectionRef} className="w-full flex-1 lg:max-w-[616px]">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-1">
             {pickingDeadline ? (
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
+              <span className="cover-caption-pill inline-flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
                 <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
                 <span>{t('create.pickingDeadlineHint')}</span>
               </span>
             ) : granularity === 'date' ? (
-              <span className="text-[13px] font-medium text-[#5e605c]">
+              <span className="cover-caption-pill text-[13px] font-medium text-[#5e605c]">
                 {t('create.dateModeHint')}
               </span>
             ) : (
@@ -518,21 +773,44 @@ export function CreateEventView({
               month={month}
               onMonthChange={setMonth}
               marks={candidateMarks}
-              onChangeMarks={setCandidateMarks}
+              onChangeMarks={handleCalendarMarksChange}
               deadline={deadlineValue || null}
               pickingDeadline={pickingDeadline}
               onSelectDeadline={handleSelectDeadlineDate}
               onFinishPickingDeadline={() => setPickingDeadline(false)}
+              busyMap={organizerBusyMap}
+              onHoverBusy={setHoveredBusyKey}
               statusText={
-                selectedDates.length === 0
-                  ? granularity === 'date'
-                    ? t('create.statusAllDays')
-                    : t('create.statusUnselected')
-                  : t('create.statusSelectedDays', { count: selectedDates.length })
+                granularity === 'custom'
+                  ? customSlots.length === 0
+                    ? t('create.statusUnselected')
+                    : `${customSlots.length}${t('common.unit.slot')}`
+                  : selectedDates.length === 0
+                    ? granularity === 'date'
+                      ? t('create.statusAllDays')
+                      : t('create.statusUnselected')
+                    : t('create.statusSelectedDays', { count: selectedDates.length })
               }
               actionLabel={t('common.clear')}
-              actionDisabled={selectedDates.length === 0}
-              onAction={() => setCandidateMarks({})}
+              actionDisabled={selectedDates.length === 0 && customSlots.length === 0}
+              onAction={() => {
+                setCandidateMarks({});
+                setCustomSlots([]);
+              }}
+            />
+          ) : granularity === 'custom' ? (
+            <CustomSlotsGrid
+              mode="answer"
+              slots={customSlots}
+              marks={previewMarks}
+              brush="ok"
+              allowMaybe={allowMaybe}
+              onChangeMarks={setPreviewMarks}
+              statusText={t('create.previewStatus')}
+              actionLabel={t('common.clear')}
+              actionDisabled={Object.keys(previewMarks).length === 0}
+              onAction={() => setPreviewMarks({})}
+              eventTimeZone={timeZone}
             />
           ) : (
             <LiquidTimeGrid
@@ -548,20 +826,33 @@ export function CreateEventView({
               actionLabel={t('common.clear')}
               actionDisabled={Object.keys(previewMarks).length === 0}
               onAction={() => setPreviewMarks({})}
+              eventTimeZone={timeZone}
             />
           )}
 
-          {/* Selected candidate date chips + summary */}
+          {/* Selected candidate date chips + organizer calendar hover readout */}
           <div className="mt-3.5 px-1">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87]">
-              <span>
-                {pickingDeadline
-                  ? t('create.captionDeadline')
-                  : leftTab === 'preview'
-                    ? t('create.captionPreview')
-                    : t('create.captionDates')}
-              </span>
-              {selectedDates.length > 0 && granularity !== 'date' && (
+            <div className="cover-caption-pill flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87]">
+              {hoveredBusyEvents && hoveredBusyKey ? (
+                <span className="inline-flex items-center gap-1.5 text-[#9b4d31]">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
+                  <span>
+                    {t('poll.myBusyPrefix')}
+                    {hoveredBusyEvents
+                      .map((ev) => `${formatExternalEventTime(ev, locale)} ${ev.title}`)
+                      .join(' · ')}
+                  </span>
+                </span>
+              ) : (
+                <span>
+                  {pickingDeadline
+                    ? t('create.captionDeadline')
+                    : leftTab === 'preview'
+                      ? t('create.captionPreview')
+                      : t('create.captionDates')}
+                </span>
+              )}
+              {selectedDates.length > 0 && (granularity === 'time' || granularity === 'period') && (
                 <span className="tabular-nums text-[#5e605c]">
                   {t('create.slotSummary', {
                     days: selectedDates.length,
@@ -572,7 +863,7 @@ export function CreateEventView({
               )}
             </div>
 
-            {selectedDates.length > 0 && selectedDates.length <= 16 && (
+            {granularity !== 'custom' && selectedDates.length > 0 && selectedDates.length <= 16 && (
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {selectedDates.map((iso) => (
                   <button
@@ -587,11 +878,37 @@ export function CreateEventView({
                 ))}
               </div>
             )}
+
+            {/* Organizer personal calendar overlay panel right below left calendar */}
+            <div className="mt-4">
+              <CalendarImportPanel
+                event={syntheticDraftEvent}
+                importedEvents={importedEvents}
+                sourceLabel={importedSource}
+                bufferMinutes={bufferMinutes}
+                treatAllDayAsBusy={treatAllDayAsBusy}
+                onChangeBuffer={setBufferMinutes}
+                onChangeTreatAllDay={setTreatAllDayAsBusy}
+                onEventsLoaded={(evs, src) => {
+                  setImportedEvents(evs);
+                  setImportedSource(src);
+                }}
+                onClearImported={() => {
+                  setImportedEvents([]);
+                  setImportedSource(null);
+                  setHoveredBusyKey(null);
+                  onToast(t('poll.toastClearedImported'));
+                }}
+                onAutoFillFree={handleAutoPickFreeDays}
+                onPruneBusy={handlePruneBusyDays}
+                onToast={onToast}
+              />
+            </div>
           </div>
         </section>
 
         {/* Right: Apple-inspired Poll Creation / Edit Studio Form */}
-        <aside className="w-full shrink-0 lg:w-[376px] lg:pt-0.5">
+        <aside className="cover-side-panel w-full shrink-0 lg:w-[376px] lg:pt-0.5">
           <div className="border-b border-[var(--hairline)] pb-4">
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#17161b]">
               {isEditMode ? t('create.headingEdit') : t('create.headingCreate')}
@@ -603,7 +920,7 @@ export function CreateEventView({
               <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#ebedea] px-2.5 py-1 text-[11.5px] text-[#5e605c] tabular-nums">
                 <span>
                   {t('create.editPreserveNotice', {
-                    count: editingEvent.responses.length,
+                    count: editingEvent.responseCount,
                   })}
                 </span>
               </div>
@@ -635,7 +952,7 @@ export function CreateEventView({
               />
             </div>
 
-            {/* Granularity mode selector — native @glass-hq/liquid-glass */}
+            {/* Granularity mode selector — 4 modes */}
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-[13px] font-medium text-[#17161b]">
@@ -665,11 +982,14 @@ export function CreateEventView({
                   <GlassSegmentedItem value="time">
                     {t('common.granularity.time')}
                   </GlassSegmentedItem>
+                  <GlassSegmentedItem value="custom">
+                    {t('common.granularity.custom')}
+                  </GlassSegmentedItem>
                 </GlassSegmented>
               </div>
             </div>
 
-            {/* Time-slot settings: Apple Inset Grouped + OS-independent Liquid Glass Time Pickers */}
+            {/* Time-slot settings */}
             {granularity === 'time' && (
               <div className="apple-group-card divide-y divide-black/[0.06]">
                 <div className="flex items-center justify-between gap-3 px-4 py-2.5">
@@ -719,7 +1039,7 @@ export function CreateEventView({
               </div>
             )}
 
-            {/* Period settings: Apple Inset Grouped List + Liquid Glass Time Pickers */}
+            {/* Period settings */}
             {granularity === 'period' && (
               <div className="apple-group-card">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2.5">
@@ -758,10 +1078,7 @@ export function CreateEventView({
 
                 <div className="divide-y divide-black/[0.06]">
                   {periods.map((p, idx) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center gap-1.5 px-3 py-2"
-                    >
+                    <div key={p.id} className="flex items-center gap-1.5 px-3 py-2">
                       <input
                         type="text"
                         value={p.label}
@@ -833,6 +1150,97 @@ export function CreateEventView({
               </div>
             )}
 
+            {/* Irregular custom date + time slots editor */}
+            {granularity === 'custom' && (
+              <div className="apple-group-card">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5">
+                  <span className="text-[12px] font-medium text-[#5e605c]">
+                    {t('custom.defaultTimeLabel')}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <GlassTimePicker
+                      compact
+                      align="end"
+                      ariaLabel={t('create.startTime')}
+                      value={defaultCustomStart}
+                      options={HALF_HOUR_STRINGS.slice(0, 48)}
+                      onChange={setDefaultCustomStart}
+                    />
+                    <span className="text-[11px] text-[#8a8d87]">–</span>
+                    <GlassTimePicker
+                      compact
+                      align="end"
+                      ariaLabel={t('create.endTime')}
+                      value={defaultCustomEnd}
+                      options={HALF_HOUR_STRINGS.slice(1)}
+                      onChange={setDefaultCustomEnd}
+                    />
+                  </div>
+                </div>
+
+                {customSlots.length === 0 ? (
+                  <p className="px-4 py-4 text-[12px] leading-relaxed text-[#8a8d87]">
+                    {t('custom.editorEmptyHint')}
+                  </p>
+                ) : (
+                  <div className="max-h-[260px] divide-y divide-black/[0.06] overflow-y-auto">
+                    {customSlots.map((slot) => (
+                      <div key={slot.id} className="space-y-1.5 px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[12.5px] font-semibold text-[#17161b] tabular-nums">
+                            {formatDateShortJa(slot.date, locale)}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <GlassTimePicker
+                              compact
+                              align="end"
+                              ariaLabel={t('create.startTime')}
+                              value={slot.start ?? '19:00'}
+                              options={HALF_HOUR_STRINGS.slice(0, 48)}
+                              onChange={(v) => updateCustomSlot(slot.id, { start: v })}
+                            />
+                            <span className="text-[11px] text-[#8a8d87]">–</span>
+                            <GlassTimePicker
+                              compact
+                              align="end"
+                              ariaLabel={t('create.endTime')}
+                              value={slot.end ?? '21:00'}
+                              options={HALF_HOUR_STRINGS.slice(1)}
+                              onChange={(v) => updateCustomSlot(slot.id, { end: v })}
+                            />
+                            <button
+                              type="button"
+                              title={t('custom.duplicateSameDay')}
+                              onClick={() => addCustomSlotForDate(slot.date)}
+                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-[#f4f5f2] text-[#5e605c] hover:text-[#17161b]"
+                            >
+                              <Plus className="h-3 w-3" strokeWidth={2.2} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t('common.delete')}
+                              onClick={() => removeCustomSlot(slot.id)}
+                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-[#f4f5f2] text-[#8a8d87] hover:text-[#cf3e36]"
+                            >
+                              <Minus className="h-3 w-3" strokeWidth={2.2} />
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={32}
+                          value={slot.label ?? ''}
+                          onChange={(e) => updateCustomSlot(slot.id, { label: e.target.value })}
+                          placeholder={t('custom.notePlaceholder')}
+                          className="w-full rounded-lg bg-[#f4f5f2] px-2.5 py-1 text-[12px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Memo */}
             <div>
               <label
@@ -855,7 +1263,7 @@ export function CreateEventView({
               />
             </div>
 
-            {/* Unified Apple Inset Grouped Disclosure Card with Spring Accordion */}
+            {/* Unified Apple Inset Grouped Disclosure Card (Cover, Privacy, Deadline, TimeZone, Passcode) */}
             <div className="apple-group-card">
               <button
                 type="button"
@@ -900,14 +1308,77 @@ export function CreateEventView({
               >
                 <div className={advancedSettledOpen ? 'overflow-visible' : 'overflow-hidden'}>
                   <div className="divide-y divide-black/[0.06] border-t border-black/[0.06]">
-                    {/* Row 1: Allow Maybe */}
-                    <div
-                      className={`flex items-center justify-between gap-3 px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                        advancedOpen
-                          ? 'translate-y-0 opacity-100 delay-[20ms]'
-                          : '-translate-y-1.5 opacity-0 delay-0'
-                      }`}
-                    >
+                    {/* Cover Image & Background Theme */}
+                    <div className="px-4 py-3.5">
+                      <CoverPicker
+                        value={coverImage}
+                        onChange={setCoverImage}
+                        onToast={onToast}
+                      />
+                    </div>
+
+                    {/* Linked Privacy Options: Show Results -> Anonymize (auto-hidden when results hidden!) */}
+                    <div className="px-4 py-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[13.5px] font-medium text-[#17161b]">
+                            {t('create.showResultsTitle')}
+                          </div>
+                          <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                            {t('create.showResultsDesc')}
+                          </div>
+                        </div>
+                        <GlassSwitch
+                          checked={showResultsToParticipants}
+                          onCheckedChange={setShowResultsToParticipants}
+                          aria-label={t('create.showResultsTitle')}
+                        />
+                      </div>
+
+                      <div
+                        className={`accordion-grid ${
+                          showResultsToParticipants ? 'accordion-open' : 'accordion-closed'
+                        }`}
+                      >
+                        <div className="overflow-hidden">
+                          <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-[#f4f5f2] px-3 py-2.5">
+                            <div>
+                              <div className="text-[12.5px] font-medium text-[#17161b]">
+                                {t('create.anonymizeTitle')}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[#8a8d87]">
+                                {t('create.anonymizeDesc')}
+                              </div>
+                            </div>
+                            <GlassSwitch
+                              checked={anonymizeResponses}
+                              onCheckedChange={setAnonymizeResponses}
+                              aria-label={t('create.anonymizeTitle')}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Allow Multiple Responses per device */}
+                    <div className="flex items-center justify-between gap-3 px-4 py-3">
+                      <div>
+                        <div className="text-[13.5px] font-medium text-[#17161b]">
+                          {t('create.allowMultiTitle')}
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                          {t('create.allowMultiDesc')}
+                        </div>
+                      </div>
+                      <GlassSwitch
+                        checked={allowMultipleResponses}
+                        onCheckedChange={setAllowMultipleResponses}
+                        aria-label={t('create.allowMultiTitle')}
+                      />
+                    </div>
+
+                    {/* Allow Maybe */}
+                    <div className="flex items-center justify-between gap-3 px-4 py-3">
                       <div>
                         <div className="text-[13.5px] font-medium text-[#17161b]">
                           {t('create.allowMaybeTitle')}
@@ -923,14 +1394,30 @@ export function CreateEventView({
                       />
                     </div>
 
-                    {/* Row 2: Main-calendar Deadline Date + Liquid Glass Deadline Time */}
-                    <div
-                      className={`px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                        advancedOpen
-                          ? 'translate-y-0 opacity-100 delay-[60ms]'
-                          : '-translate-y-1.5 opacity-0 delay-0'
-                      }`}
-                    >
+                    {/* Event Timezone */}
+                    <div className="flex items-center justify-between gap-3 px-4 py-3">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <Globe className="h-3.5 w-3.5 shrink-0 text-[#8a8d87]" strokeWidth={1.75} />
+                        <span className="text-[13px] font-medium text-[#17161b]">
+                          {t('create.timeZoneLabel')}
+                        </span>
+                      </div>
+                      <select
+                        value={timeZone}
+                        onChange={(e) => setTimeZone(e.target.value)}
+                        aria-label={t('create.timeZoneLabel')}
+                        className="max-w-[190px] cursor-pointer rounded-xl bg-[#f4f5f2] px-2.5 py-1.5 text-[12px] font-medium text-[#17161b] focus:outline-none"
+                      >
+                        {tzOptions.map((tz) => (
+                          <option key={tz} value={tz}>
+                            {formatTimeZoneShort(tz)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Main-calendar Deadline Date + Liquid Glass Deadline Time */}
+                    <div className="px-4 py-3">
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-[13.5px] font-medium text-[#17161b]">
@@ -970,10 +1457,10 @@ export function CreateEventView({
                             type="button"
                             aria-pressed={pickingDeadline}
                             aria-label={t('create.deadlinePickAria')}
-                            tint={pickingDeadline ? '#17161b' : undefined}
+                            tint={pickingDeadline ? primaryTint : undefined}
                             style={
                               {
-                                ...(pickingDeadline ? { color: '#fefffd' } : {}),
+                                ...(pickingDeadline ? { color: primaryColor } : {}),
                                 '--lg-button-height': '30px',
                                 '--lg-button-padding': '11px',
                               } as React.CSSProperties
@@ -1003,7 +1490,6 @@ export function CreateEventView({
                         </div>
                       </div>
 
-                      {/* Deadline Time row (OS-independent Liquid Glass picker) once a date is chosen */}
                       {deadlineDate && (
                         <div className="mt-2.5 flex items-center justify-between gap-3 rounded-[12px] bg-[#f4f5f2] px-3 py-1.5">
                           <span className="text-[12px] font-medium text-[#5e605c]">
@@ -1020,7 +1506,6 @@ export function CreateEventView({
                         </div>
                       )}
 
-                      {/* Subtle 1-tap shortcuts smoothly revealed while picking deadline */}
                       <div
                         className={`accordion-grid ${
                           pickingDeadline ? 'accordion-open' : 'accordion-closed'
@@ -1037,7 +1522,7 @@ export function CreateEventView({
                                   onClick={() => handleSelectDeadlineDate(preset.iso)}
                                   className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 ${
                                     active
-                                      ? 'bg-[#cf3e36] text-[#fefffd]'
+                                      ? 'bg-[#cf3e36] text-white'
                                       : 'bg-[#f4f5f2] text-[#5e605c] hover:bg-[#ebedea] hover:text-[#17161b]'
                                   }`}
                                 >
@@ -1050,15 +1535,9 @@ export function CreateEventView({
                       </div>
                     </div>
 
-                    {/* Row 3: Inline Apple Passcode Row (creation only; edit prompts below only if needed) */}
+                    {/* Optional Organizer Passcode */}
                     {!isEditMode && (
-                      <div
-                        className={`px-4 py-3 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                          advancedOpen
-                            ? 'translate-y-0 opacity-100 delay-[100ms]'
-                            : '-translate-y-1.5 opacity-0 delay-0'
-                        }`}
-                      >
+                      <div className="px-4 py-3">
                         <label htmlFor="new-passcode" className="block">
                           <div className="flex items-center gap-1.5">
                             <span className="text-[13.5px] font-medium text-[#17161b]">
@@ -1072,7 +1551,7 @@ export function CreateEventView({
                             {t('create.passcodeDesc')}
                           </div>
                         </label>
-                        <div className="mt-2.5 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2 transition-all focus-within:bg-[#fefffd] focus-within:shadow-[0_0_0_2px_rgba(23,22,27,0.12),inset_0_0_0_1px_rgba(23,22,27,0.22)]">
+                        <div className="mt-2.5 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2">
                           <Lock
                             className="h-3.5 w-3.5 shrink-0 text-[#8a8d87]"
                             strokeWidth={1.75}
@@ -1095,7 +1574,7 @@ export function CreateEventView({
                                   : t('create.passcodeShowAria')
                               }
                               onClick={() => setShowPasscode((v) => !v)}
-                              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-black/[0.06] hover:text-[#17161b]"
+                              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#8a8d87] hover:text-[#17161b]"
                             >
                               {showPasscode ? (
                                 <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1122,7 +1601,7 @@ export function CreateEventView({
                     {t('create.editPasscodeDesc')}
                   </div>
                 </label>
-                <div className="mt-2 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2 focus-within:bg-[#fefffd] focus-within:shadow-[0_0_0_2px_rgba(23,22,27,0.12),inset_0_0_0_1px_rgba(23,22,27,0.22)]">
+                <div className="mt-2 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2">
                   <Lock className="h-3.5 w-3.5 shrink-0 text-[#8a8d87]" strokeWidth={1.75} />
                   <input
                     id="edit-passcode"
@@ -1150,19 +1629,15 @@ export function CreateEventView({
               )}
               <GlassButton
                 type="submit"
-                tint="#17161b"
+                tint={primaryTint}
                 style={
                   {
-                    color: '#fefffd',
+                    color: primaryColor,
                     width: '100%',
                     '--lg-button-height': '42px',
                   } as React.CSSProperties
                 }
-                disabled={
-                  submitting ||
-                  !title.trim() ||
-                  (granularity !== 'date' && selectedDates.length === 0)
-                }
+                disabled={submitting || !canSubmit}
                 className="flex-1 text-[14px] font-medium"
               >
                 {submitting
@@ -1174,7 +1649,7 @@ export function CreateEventView({
                     : t('create.submitCreate')}
               </GlassButton>
             </div>
-            {granularity !== 'date' && selectedDates.length === 0 && (
+            {!canSubmit && title.trim() && (
               <p className="mt-1.5 text-center text-[12px] text-[#8a8d87]">
                 {t('create.needCandidateHint')}
               </p>

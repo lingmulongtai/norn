@@ -1,7 +1,9 @@
-import { GlassButton } from '@glass-hq/liquid-glass/react';
+import { GlassButton, GlassSegmented, GlassSegmentedItem } from '@glass-hq/liquid-glass/react';
+import { Hand, Move } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   buildTimeRows,
+  convertWallClock,
   formatColDateHeader,
   formatRangeSeparator,
   makeSlotKey,
@@ -10,9 +12,12 @@ import {
 import { useI18n } from '../lib/i18n';
 import type { BufferOnlyCell, MergedBusyBlock } from '../lib/calendarSync';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
+import { useTheme } from '../lib/theme';
 import type { Availability, SlotAggregate, TimeConfig } from '../types';
 import type { HeatmapFilter } from './LiquidCalendar';
 import {
+  DARK_PALETTE,
+  DEFAULT_PALETTE,
   LiquidMetaballCanvas,
   type CellLiquidTarget,
 } from './LiquidMetaballCanvas';
@@ -47,6 +52,10 @@ interface LiquidTimeGridProps {
   bufferMinutes?: number;
   onHoverBusy?: (slotKey: string | null) => void;
   readOnly?: boolean;
+  /** Event's authored IANA timezone */
+  eventTimeZone?: string;
+  /** Viewer's selected display IANA timezone */
+  displayTimeZone?: string;
 }
 
 export function LiquidTimeGrid({
@@ -76,12 +85,19 @@ export function LiquidTimeGrid({
   bufferMinutes = 0,
   onHoverBusy,
   readOnly = false,
+  eventTimeZone = 'Asia/Tokyo',
+  displayTimeZone,
 }: LiquidTimeGridProps) {
   const { locale, t } = useI18n();
+  const { resolved: theme } = useTheme();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [pointerNorm, setPointerNorm] = useState({ x: 0.5, y: 0.5, active: false });
+  const [touchMode, setTouchMode] = useState<'scroll' | 'paint'>('scroll');
+
+  const activeDisplayTz = displayTimeZone || eventTimeZone;
+  const tzDiffers = Boolean(activeDisplayTz && eventTimeZone && activeDisplayTz !== eventTimeZone);
 
   const todayIso = useMemo(() => {
     const now = new Date();
@@ -272,10 +288,9 @@ export function LiquidTimeGrid({
 
     if (readOnly || !onChangeMarks) return;
 
-    // On touch devices, allow native vertical/horizontal scrolling by only starting drag-paint on mouse/pen;
-    // taps on touch still toggle cleanly on pointerDown without blocking two-axis swipe gestures!
-    const isMouseOrPen = e.pointerType !== 'touch';
-    if (isMouseOrPen) {
+    // Allow smooth touch drag-painting when touchMode === 'paint' (otherwise preserve native 2-axis scroll)
+    const allowDrag = e.pointerType !== 'touch' || touchMode === 'paint';
+    if (allowDrag) {
       e.preventDefault();
     }
 
@@ -298,7 +313,7 @@ export function LiquidTimeGrid({
     updatePointerPos(e.clientX, e.clientY, true);
     onChangeMarks(next);
 
-    if (!isMouseOrPen) return;
+    if (!allowDrag) return;
 
     dragRef.current = {
       active: true,
@@ -384,6 +399,55 @@ export function LiquidTimeGrid({
   const minColPx = granularity === 'period' ? 88 : 76;
   const gridMinWidthPx = cols * minColPx;
 
+  const toggleColumn = useCallback(
+    (date: string) => {
+      if (mode !== 'answer' || readOnly || !onChangeMarks) return;
+      const effectiveBrush: Availability = allowMaybe ? brush : 'ok';
+      const keys = timeRows.map((tr) => makeSlotKey(granularity, date, tr.id));
+      const allMarked = keys.every((k) => marks[k] === effectiveBrush);
+      const next = { ...marks };
+      for (const k of keys) {
+        if (allMarked) delete next[k];
+        else next[k] = effectiveBrush;
+      }
+      onChangeMarks(next);
+    },
+    [mode, readOnly, onChangeMarks, allowMaybe, brush, timeRows, granularity, marks],
+  );
+
+  const toggleRow = useCallback(
+    (rowId: string) => {
+      if (mode !== 'answer' || readOnly || !onChangeMarks) return;
+      const effectiveBrush: Availability = allowMaybe ? brush : 'ok';
+      const keys = candidateDates.map((d) => makeSlotKey(granularity, d, rowId));
+      const allMarked = keys.every((k) => marks[k] === effectiveBrush);
+      const next = { ...marks };
+      for (const k of keys) {
+        if (allMarked) delete next[k];
+        else next[k] = effectiveBrush;
+      }
+      onChangeMarks(next);
+    },
+    [mode, readOnly, onChangeMarks, allowMaybe, brush, candidateDates, granularity, marks],
+  );
+
+  const refDateForTz = candidateDates[0] ?? todayIso;
+  const formatRowLabelForTz = (tr: (typeof timeRows)[number]): { label: string; subLabel?: string } => {
+    if (!tzDiffers) return { label: tr.label, subLabel: tr.subLabel };
+    if (granularity === 'time') {
+      const conv = convertWallClock(refDateForTz, tr.id, eventTimeZone, activeDisplayTz);
+      const daySuffix = conv.dayDelta > 0 ? '+1' : conv.dayDelta < 0 ? '-1' : undefined;
+      return { label: conv.hhmm, subLabel: daySuffix };
+    }
+    if (tr.subLabel && tr.subLabel.includes('–')) {
+      const [s, e] = tr.subLabel.split('–');
+      const cs = convertWallClock(refDateForTz, s, eventTimeZone, activeDisplayTz);
+      const ce = convertWallClock(refDateForTz, e, eventTimeZone, activeDisplayTz);
+      return { label: tr.label, subLabel: `${cs.hhmm}–${ce.hhmm}` };
+    }
+    return { label: tr.label, subLabel: tr.subLabel };
+  };
+
   if (cols === 0) {
     return (
       <div className="bezel-frame">
@@ -427,6 +491,29 @@ export function LiquidTimeGrid({
           </div>
         </div>
 
+        {/* Mobile touch-mode toggle (Scroll vs Drag-Paint) + bulk select hint in answer mode */}
+        {mode === 'answer' && !readOnly && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:hidden">
+            <span className="text-[11px] text-[#8a8d87]">
+              {t('grid.bulkSelectHint')}
+            </span>
+            <GlassSegmented
+              aria-label={t('grid.touchModeAria')}
+              value={touchMode}
+              onValueChange={(v) => setTouchMode(v as 'scroll' | 'paint')}
+            >
+              <GlassSegmentedItem value="scroll">
+                <Move className="h-3 w-3" strokeWidth={1.85} />
+                <span>{t('grid.touchScroll')}</span>
+              </GlassSegmentedItem>
+              <GlassSegmentedItem value="paint">
+                <Hand className="h-3 w-3" strokeWidth={1.85} />
+                <span>{t('grid.touchPaint')}</span>
+              </GlassSegmentedItem>
+            </GlassSegmented>
+          </div>
+        )}
+
         {/* Native Horizontal & Vertical Scrollable Matrix with Sticky Headers & Sticky Time Axis */}
         <div
           ref={scrollRef}
@@ -444,8 +531,18 @@ export function LiquidTimeGrid({
                 {candidateDates.map((iso) => {
                   const { md, dow } = formatColDateHeader(iso, locale);
                   const isToday = iso === todayIso;
+                  const canBulk = mode === 'answer' && !readOnly;
                   return (
-                    <div key={iso} className="relative py-1 pb-2 text-center">
+                    <button
+                      key={iso}
+                      type="button"
+                      disabled={!canBulk}
+                      title={canBulk ? t('grid.bulkColTitle') : undefined}
+                      onClick={() => toggleColumn(iso)}
+                      className={`focus-ring relative rounded-lg py-1 pb-2 text-center transition-colors ${
+                        canBulk ? 'cursor-pointer hover:bg-[#ebedea]/70' : 'cursor-default'
+                      }`}
+                    >
                       <div className="text-[12px] font-medium text-[#17161b] tabular-nums sm:text-[13px]">
                         {md}
                       </div>
@@ -456,7 +553,7 @@ export function LiquidTimeGrid({
                           className="mx-auto mt-0.5 block h-[4.5px] w-[4.5px] rounded-full bg-[#17161b]"
                         />
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -467,29 +564,39 @@ export function LiquidTimeGrid({
               <div
                 className={`sticky left-0 z-20 flex shrink-0 flex-col bg-[#fefffd] pr-2.5 sm:pr-3 ${axisWidthClass}`}
               >
-                {timeRows.map((tr) => (
-                  <div
-                    key={tr.id}
-                    className={`flex flex-col justify-center text-right ${rowHeightClass}`}
-                  >
-                    <span
-                      className={`leading-tight tabular-nums ${
-                        granularity === 'period'
-                          ? 'text-[12px] font-medium text-[#17161b] sm:text-[13px]'
-                          : tr.id.endsWith(':00')
-                            ? 'text-[11px] font-medium text-[#5e605c] sm:text-[12px]'
-                            : 'text-[10px] text-[#a5a8a2]'
+                {timeRows.map((tr) => {
+                  const canBulk = mode === 'answer' && !readOnly;
+                  const disp = formatRowLabelForTz(tr);
+                  return (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      disabled={!canBulk}
+                      title={canBulk ? t('grid.bulkRowTitle') : undefined}
+                      onClick={() => toggleRow(tr.id)}
+                      className={`focus-ring flex flex-col justify-center rounded-lg px-1 text-right transition-colors ${rowHeightClass} ${
+                        canBulk ? 'cursor-pointer hover:bg-[#ebedea]/70' : 'cursor-default'
                       }`}
                     >
-                      {tr.label}
-                    </span>
-                    {tr.subLabel && (
-                      <span className="mt-0.5 text-[10px] text-[#8a8d87] tabular-nums">
-                        {tr.subLabel}
+                      <span
+                        className={`leading-tight tabular-nums ${
+                          granularity === 'period'
+                            ? 'text-[12px] font-medium text-[#17161b] sm:text-[13px]'
+                            : tr.id.endsWith(':00')
+                              ? 'text-[11px] font-medium text-[#5e605c] sm:text-[12px]'
+                              : 'text-[10px] text-[#8a8d87]'
+                        }`}
+                      >
+                        {disp.label}
                       </span>
-                    )}
-                  </div>
-                ))}
+                      {disp.subLabel && (
+                        <span className="mt-0.5 text-[9.5px] text-[#8a8d87] tabular-nums">
+                          {disp.subLabel}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
               <div
@@ -501,7 +608,9 @@ export function LiquidTimeGrid({
                 onContextMenu={(e) => {
                   if (mode === 'answer') e.preventDefault();
                 }}
-                className="relative grid flex-1"
+                className={`relative grid flex-1 ${
+                  mode === 'answer' && touchMode === 'paint' ? 'touch-none' : ''
+                }`}
                 style={{ gridTemplateColumns: `repeat(${cols}, minmax(${minColPx}px, 1fr))` }}
               >
                 {/* Quiet background grid lines */}
@@ -516,7 +625,7 @@ export function LiquidTimeGrid({
                   {flatSlots.map((slot) => (
                     <div
                       key={`g-${slot.key}`}
-                      className="border-r border-b border-[#17161b]/[0.045]"
+                      className="border-r border-b border-[var(--hairline)]"
                       style={{
                         borderTopWidth: slot.rowIdx === 0 ? 1 : 0,
                         borderLeftWidth: slot.colIdx === 0 ? 1 : 0,
@@ -602,6 +711,7 @@ export function LiquidTimeGrid({
                     targets={liquidTargets}
                     hoveredIndex={hoveredIndex}
                     pointerNorm={pointerNorm}
+                    palette={theme === 'dark' ? DARK_PALETTE : DEFAULT_PALETTE}
                     snapKey={`${granularity}:${cols}:${candidateDates[0] ?? ''}`}
                   />
                 </div>

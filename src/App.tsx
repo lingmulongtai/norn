@@ -7,6 +7,7 @@ import {
 } from '@glass-hq/liquid-glass/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CreateEventView } from './components/CreateEventView';
+import { EventBackgroundLayer } from './components/EventBackgroundLayer';
 import { PrivacyPolicyView, TermsView } from './components/LegalPages';
 import { MyEventsView, type MyEventItem } from './components/MyEventsView';
 import { NornMark } from './components/NornMark';
@@ -19,14 +20,18 @@ import {
 import { deleteEventApi, fetchEvent, fetchEventsByIds } from './lib/api';
 import { useI18n } from './lib/i18n';
 import {
+  claimCreatorAccess,
+  getSavedIdentity,
   getTrackedEvent,
   getVisibleTrackedEvents,
   hideTrackedEvent,
   pruneMissingTrackedEvents,
   removeTrackedEvent,
+  setSavedIdentity,
   trackCreatedEvent,
   trackVisitedEvent,
 } from './lib/localHistory';
+import { useTheme } from './lib/theme';
 import type { PollEvent } from './types';
 
 type RouteState =
@@ -84,18 +89,21 @@ function routeToUrl(next: RouteState): string {
 
 export function App() {
   const { t } = useI18n();
+  const { resolved: theme } = useTheme();
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
   const [myItems, setMyItems] = useState<MyEventItem[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [copyTemplate, setCopyTemplate] = useState<PollEvent | null>(null);
   const [currentEvent, setCurrentEvent] = useState<PollEvent | null>(null);
+  const [draftCoverPreview, setDraftCoverPreview] = useState<string | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copiedKind, setCopiedKind] = useState<'answer' | 'results' | null>(null);
+  const [copiedKind, setCopiedKind] = useState<'answer' | 'results' | 'manage' | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Unsaved-changes guard state (both in-app confirmation modal and browser beforeunload)
+  // Unsaved-changes guard state
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [unsavedContext, setUnsavedContext] = useState<UnsavedContext>('create');
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
@@ -134,19 +142,16 @@ export function App() {
     if (dirty) setUnsavedContext('answer');
   }, []);
 
-  const navigate = useCallback(
-    (next: RouteState, replace = false) => {
-      const url = routeToUrl(next);
-      const currentUrl = `${window.location.pathname}${window.location.search}`;
-      if (currentUrl !== url) {
-        if (replace) window.history.replaceState(null, '', url);
-        else window.history.pushState(null, '', url);
-      }
-      currentUrlRef.current = url;
-      setRoute(next);
-    },
-    [],
-  );
+  const navigate = useCallback((next: RouteState, replace = false) => {
+    const url = routeToUrl(next);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== url) {
+      if (replace) window.history.replaceState(null, '', url);
+      else window.history.pushState(null, '', url);
+    }
+    currentUrlRef.current = url;
+    setRoute(next);
+  }, []);
 
   const guardedRun = useCallback((action: () => void) => {
     if (dirtyRef.current) {
@@ -173,7 +178,6 @@ export function App() {
       const next = parseLocation();
       const nextUrl = `${window.location.pathname}${window.location.search}`;
       if (dirtyRef.current && nextUrl !== currentUrlRef.current) {
-        // Restore URL while asking the user whether to discard unsaved edits
         window.history.pushState(null, '', currentUrlRef.current);
         setPendingAction(() => () => {
           clearDirty();
@@ -216,7 +220,7 @@ export function App() {
       return [];
     }
     try {
-      const ids = tracked.map((t) => t.id);
+      const ids = tracked.map((entry) => entry.id);
       const summaries = await fetchEventsByIds(ids);
       const summaryMap = new Map(summaries.map((s) => [s.id, s]));
       pruneMissingTrackedEvents(ids, new Set(summaryMap.keys()));
@@ -258,15 +262,57 @@ export function App() {
         return;
       }
 
+      // Parse URL hash credentials (#manage=<creatorToken> or #edit=<respId>.<editToken>)
+      let claimedManageToast = false;
+      let claimedEditToast = false;
+      const hash = window.location.hash.replace(/^#/, '');
+      if (hash) {
+        const hashParams = new URLSearchParams(hash);
+        const manageTok = hashParams.get('manage');
+        const editPair = hashParams.get('edit');
+        if (manageTok) {
+          claimCreatorAccess(route.id, manageTok);
+          claimedManageToast = true;
+          window.history.replaceState(
+            null,
+            '',
+            `${window.location.pathname}${window.location.search}`,
+          );
+        } else if (editPair && editPair.includes('.')) {
+          const [respId, editTok] = editPair.split('.');
+          if (respId && editTok) {
+            setSavedIdentity(route.id, {
+              responseId: respId,
+              name: '',
+              editToken: editTok,
+              updatedAt: new Date().toISOString(),
+            });
+            claimedEditToast = true;
+            window.history.replaceState(
+              null,
+              '',
+              `${window.location.pathname}${window.location.search}`,
+            );
+          }
+        }
+      }
+
       setLoading(true);
       setError(null);
       try {
-        const ev = await fetchEvent(route.id);
+        const tracked = getTrackedEvent(route.id);
+        const saved = getSavedIdentity(route.id);
+        const ev = await fetchEvent(route.id, {
+          creatorToken: tracked?.creatorToken,
+          editToken: saved?.editToken,
+          responseId: saved?.responseId,
+        });
         if (!cancelled) {
-          // Record this invited/visited event in this browser's private My Events list
           trackVisitedEvent(ev.id);
           setCurrentEvent(ev);
           void refreshMyEvents();
+          if (claimedManageToast) showToast(t('app.toast.claimedOrganizer'));
+          else if (claimedEditToast) showToast(t('app.toast.claimedPersonalEdit'));
         }
       } catch (err) {
         if (!cancelled) {
@@ -287,6 +333,7 @@ export function App() {
     route.kind,
     route.kind === 'poll' || route.kind === 'edit' ? route.id : '',
     refreshMyEvents,
+    showToast,
     t,
   ]);
 
@@ -309,19 +356,28 @@ export function App() {
     }
   }, [route, currentEvent, t]);
 
-  const handleCopyUrl = async (kind: 'answer' | 'results') => {
+  const handleCopyUrl = async (kind: 'answer' | 'results' | 'manage') => {
     if (route.kind !== 'poll') return;
-    const shareUrl =
-      kind === 'results'
-        ? `${window.location.origin}/e/${route.id}?view=results`
-        : `${window.location.origin}/e/${route.id}`;
+    let shareUrl = `${window.location.origin}/e/${route.id}`;
+    if (kind === 'results') {
+      shareUrl = `${window.location.origin}/e/${route.id}?view=results`;
+    } else if (kind === 'manage') {
+      const token = getTrackedEvent(route.id)?.creatorToken;
+      if (!token) {
+        showToast(t('poll.toastOrganizerOnly'));
+        return;
+      }
+      shareUrl = `${window.location.origin}/e/${route.id}#manage=${token}`;
+    }
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedKind(kind);
       showToast(
-        kind === 'results'
-          ? t('app.toast.copiedResultsUrl')
-          : t('app.toast.copiedAnswerUrl'),
+        kind === 'manage'
+          ? t('app.toast.copiedManageUrl')
+          : kind === 'results'
+            ? t('app.toast.copiedResultsUrl')
+            : t('app.toast.copiedAnswerUrl'),
       );
       window.setTimeout(() => setCopiedKind(null), 1800);
     } catch {
@@ -341,7 +397,8 @@ export function App() {
 
   const handleCopyTemplate = async (id: string) => {
     try {
-      const ev = await fetchEvent(id);
+      const tracked = getTrackedEvent(id);
+      const ev = await fetchEvent(id, { creatorToken: tracked?.creatorToken });
       setCopyTemplate(ev);
       navigate({ kind: 'new' });
       showToast(t('app.toast.copiedTemplate', { title: ev.title }));
@@ -367,9 +424,30 @@ export function App() {
     }
   };
 
+  const activeCover =
+    route.kind === 'new' || route.kind === 'edit'
+      ? draftCoverPreview
+      : route.kind === 'poll'
+        ? (currentEvent?.coverImage ?? null)
+        : null;
+
+  const isCurrentOrganizer =
+    route.kind === 'poll' &&
+    Boolean(currentEvent?.isOrganizer || getTrackedEvent(route.id)?.creatorToken);
+
   return (
-    <GlassProvider appearance="light" backdrop="#f9fbf8">
-      <div className="flex min-h-screen flex-col bg-[#f9fbf8] text-[#17161b]">
+    <GlassProvider
+      appearance={theme}
+      backdrop={theme === 'dark' ? '#0f1014' : '#f9fbf8'}
+    >
+      <div
+        className={`relative flex min-h-screen flex-col text-[#17161b] ${
+          activeCover ? 'bg-transparent' : 'bg-[#f9fbf8]'
+        }`}
+      >
+        {/* Full-bleed crisp event background image / preset with top-only header gradient blur */}
+        <EventBackgroundLayer coverImage={activeCover} />
+
         {/* Progressive edge blur beneath floating TopBar */}
         <GlassProgressiveBlur page top={92} max={18} />
 
@@ -380,6 +458,8 @@ export function App() {
           currentEventId={
             route.kind === 'poll' || route.kind === 'edit' ? route.id : undefined
           }
+          hasCover={Boolean(activeCover)}
+          isOrganizer={isCurrentOrganizer}
           items={myItems}
           onGoHome={() =>
             guardedRun(() => {
@@ -404,10 +484,11 @@ export function App() {
             guardedNavigate({ kind: 'poll', id, view })
           }
           onCopyUrl={(kind) => void handleCopyUrl(kind)}
+          onOpenQr={route.kind === 'poll' ? () => setQrOpen(true) : undefined}
           copiedKind={copiedKind}
         />
 
-        <div className="flex-1">
+        <div className="relative z-10 flex-1">
           {route.kind === 'home' ? (
             <MyEventsView
               items={myItems}
@@ -431,6 +512,7 @@ export function App() {
             <CreateEventView
               initialTemplate={copyTemplate}
               onClearTemplate={() => setCopyTemplate(null)}
+              onCoverPreviewChange={setDraftCoverPreview}
               onDirtyChange={handleCreateDirty}
               onCreated={(ev, creatorToken) => {
                 clearDirty();
@@ -451,8 +533,8 @@ export function App() {
                 {error ?? t('app.notFound')}
               </p>
               <GlassButton
-                tint="#17161b"
-                style={{ color: '#fefffd' }}
+                tint={theme === 'dark' ? '#f4f6f3' : '#17161b'}
+                style={{ color: theme === 'dark' ? '#14151a' : '#fefffd' }}
                 onClick={() => navigate({ kind: 'new' })}
               >
                 {t('app.createNewBtn')}
@@ -462,6 +544,7 @@ export function App() {
             <CreateEventView
               editingEvent={currentEvent}
               creatorToken={getTrackedEvent(currentEvent.id)?.creatorToken}
+              onCoverPreviewChange={setDraftCoverPreview}
               onDirtyChange={handleEditDirty}
               onUpdated={(updated) => {
                 clearDirty();
@@ -479,6 +562,9 @@ export function App() {
               event={currentEvent}
               viewMode={route.view}
               justCreated={Boolean(route.created)}
+              qrOpen={qrOpen}
+              onCloseQr={() => setQrOpen(false)}
+              onOpenQr={() => setQrOpen(true)}
               onDismissCreated={() =>
                 navigate({ kind: 'poll', id: route.id, view: route.view, created: false }, true)
               }
@@ -497,8 +583,8 @@ export function App() {
           )}
         </div>
 
-        <footer className="mx-auto flex w-full max-w-[1060px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-[var(--hairline)] px-4 py-6 text-[12px] text-[#8a8d87] sm:px-8">
-          <div className="flex items-center gap-2">
+        <footer className="relative z-10 mx-auto flex w-full max-w-[1060px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-[var(--hairline)] px-4 py-6 text-[12px] text-[#8a8d87] sm:px-8">
+          <div className="cover-caption-pill flex items-center gap-2">
             <NornMark className="h-[13px] w-[20px] text-[#17161b]" />
             <span className="font-semibold tracking-[-0.02em] text-[#17161b]">
               norn
@@ -506,7 +592,7 @@ export function App() {
             <span aria-hidden="true">·</span>
             <span>{t('brand.subtitleFull')}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="cover-caption-pill flex flex-wrap items-center gap-3">
             <a
               href="/privacy"
               onClick={(e) => {
@@ -560,8 +646,12 @@ export function App() {
           >
             <GlassSurface
               radius="capsule"
-              tint="rgba(23, 22, 27, 0.82)"
-              style={{ color: '#fefffd' }}
+              tint={
+                theme === 'dark'
+                  ? 'rgba(244, 246, 243, 0.92)'
+                  : 'rgba(23, 22, 27, 0.86)'
+              }
+              style={{ color: theme === 'dark' ? '#14151a' : '#fefffd' }}
               className="px-4 py-2 text-[13px] font-medium whitespace-nowrap"
             >
               {toast}
@@ -569,7 +659,6 @@ export function App() {
           </div>
         )}
 
-        {/* In-app unsaved changes confirmation dialog */}
         <UnsavedChangesDialog
           open={Boolean(pendingAction)}
           context={unsavedContext}

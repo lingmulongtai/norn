@@ -7,63 +7,86 @@ import {
 import {
   CalendarPlus,
   Check,
+  Copy,
   Download,
-  Eye,
+  EyeOff,
+  Globe,
+  Grid2x2,
+  KeyRound,
   Link2,
   Lock,
+  MessageSquareText,
   Pencil,
+  QrCode,
   RotateCcw,
+  Shield,
   SlidersHorizontal,
+  Star,
+  Table2,
   Trash2,
   Unlock,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ApiError,
   deleteResponseApi,
+  fetchEvent,
   submitResponseApi,
   updateEventApi,
 } from '../lib/api';
-import {
-  buildGoogleCalendarUrl,
-  computeSlotAggregates,
-  downloadIcsFile,
-  formatDeadlineShortJa,
-  formatSlotKeyJa,
-  getTopCandidateBlocks,
-  isEventClosed,
-} from '../lib/dates';
 import {
   buildBusyMap,
   buildMergedBusyLayout,
   computeAutoFillFreeMarks,
   formatExternalEventTime,
 } from '../lib/calendarSync';
+import {
+  buildGoogleCalendarUrl,
+  COMMON_TIMEZONES,
+  computeSlotAggregates,
+  downloadIcsFile,
+  formatDateShortJa,
+  formatDeadlineShortJa,
+  formatSlotKeyJa,
+  formatTimeZoneShort,
+  getBrowserTimeZone,
+  getTopCandidateBlocks,
+  isEventClosed,
+} from '../lib/dates';
 import { useI18n } from '../lib/i18n';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
 import {
   clearSavedIdentity,
+  getLastDisplayName,
   getSavedIdentity,
   getTrackedEvent,
   setSavedIdentity,
 } from '../lib/localHistory';
+import { useTheme } from '../lib/theme';
 import type { Availability, CandidateBlock, PollEvent, PollResponse } from '../types';
 import { CalendarImportPanel } from './CalendarImportPanel';
+import { CustomSlotsGrid } from './CustomSlotsGrid';
 import { LiquidCalendar, type HeatmapFilter } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
+import { QrShareDialog } from './QrShareDialog';
+import { ResultsMatrixView } from './ResultsMatrixView';
 
 interface PollViewProps {
   event: PollEvent;
   viewMode: 'answer' | 'results';
   justCreated?: boolean;
+  qrOpen: boolean;
+  onCloseQr: () => void;
+  onOpenQr: () => void;
   onDismissCreated?: () => void;
   onViewModeChange: (next: 'answer' | 'results') => void;
   onEditEvent: () => void;
   onEventUpdated: (ev: PollEvent) => void;
   onDirtyChange?: (dirty: boolean) => void;
-  onCopyUrl: (kind: 'answer' | 'results') => void;
+  onCopyUrl: (kind: 'answer' | 'results' | 'manage') => void;
   onToast: (message: string) => void;
 }
 
@@ -72,7 +95,6 @@ function expandDecidedSlotKeys(event: PollEvent, decided: string | null): Set<st
   if (event.granularity !== 'time' || !decided.includes('~')) {
     return new Set([decided]);
   }
-  // Merged range "YYYY-MM-DDTHH:MM~HH:MM"
   const [date, rangePart] = decided.split('T');
   const [startStr, endStr] = rangePart.split('~');
   const [sh, sm] = startStr.split(':').map(Number);
@@ -93,6 +115,9 @@ export function PollView({
   event,
   viewMode,
   justCreated = false,
+  qrOpen,
+  onCloseQr,
+  onOpenQr,
   onDismissCreated,
   onViewModeChange,
   onEditEvent,
@@ -102,27 +127,52 @@ export function PollView({
   onToast,
 }: PollViewProps) {
   const { locale, t } = useI18n();
+  const { resolved: theme } = useTheme();
+  const primaryTint = theme === 'dark' ? '#f4f6f3' : '#17161b';
+  const primaryColor = theme === 'dark' ? '#14151a' : '#fefffd';
+
   const [month, setMonth] = useState<string>(event.defaultMonth);
   const [brush, setBrush] = useState<Availability>('ok');
 
+  // Timezone display state (auto-defaults to viewer timezone when timed, or event timezone)
+  const browserTz = useMemo(() => getBrowserTimeZone(), []);
+  const eventTz = event.timeZone || 'Asia/Tokyo';
+  const [displayTz, setDisplayTz] = useState<string>(() =>
+    event.granularity === 'date' ? eventTz : browserTz,
+  );
+  const [showTzMenu, setShowTzMenu] = useState(false);
+
   // Draft answer / edit state
   const [myIdentityId, setMyIdentityId] = useState<string | null>(null);
+  const [myEditToken, setMyEditToken] = useState<string | undefined>(undefined);
   const [editingResponseId, setEditingResponseId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [comment, setComment] = useState('');
   const [draftMarks, setDraftMarks] = useState<Record<string, Availability>>({});
+  const [unavailableAll, setUnavailableAll] = useState(false);
+  const [responsePasscodeInput, setResponsePasscodeInput] = useState('');
+  const [newResponsePasscode, setNewResponsePasscode] = useState('');
+  const [showRespPassField, setShowRespPassField] = useState(false);
+  const [needRespPasscodePrompt, setNeedRespPasscodePrompt] = useState(false);
+  const [duplicateConflict, setDuplicateConflict] = useState<{
+    existingResponseId?: string;
+  } | null>(null);
   const [clearedBackup, setClearedBackup] = useState<Record<string, Availability> | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Results / Heatmap state
+  // Results / Heatmap / Matrix state
+  const [resultsDisplay, setResultsDisplay] = useState<'visual' | 'matrix'>('visual');
   const [heatmapFilter, setHeatmapFilter] = useState<HeatmapFilter>('all');
+  const [requiredMemberIds, setRequiredMemberIds] = useState<Set<string>>(() => new Set());
   const [hoveredMemberId, setHoveredMemberId] = useState<string | null>(null);
   const [pinnedMemberId, setPinnedMemberId] = useState<string | null>(null);
   const [inspectedBlockId, setInspectedBlockId] = useState<string | null>(null);
   const [hoveredSlotKey, setHoveredSlotKey] = useState<string | null>(null);
 
-  // Passcode prompt for organizer actions
+  // Passcode prompt for organizer actions / unlocking restricted results
   const [passcodeInput, setPasscodeInput] = useState('');
+  const [unlockPasscode, setUnlockPasscode] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
   const [pendingAction, setPendingAction] = useState<
     null | { type: 'decide'; slotKey: string } | { type: 'toggleClose' }
   >(null);
@@ -135,9 +185,20 @@ export function PollView({
   const [hoveredBusyKey, setHoveredBusyKey] = useState<string | null>(null);
 
   const closed = isEventClosed(event);
+  const creatorToken = getTrackedEvent(event.id)?.creatorToken;
+  const isOrganizer = Boolean(event.isOrganizer || creatorToken);
 
+  const tzOptions = useMemo(() => {
+    const s = new Set<string>(COMMON_TIMEZONES);
+    s.add(eventTz);
+    s.add(browserTz);
+    return Array.from(s);
+  }, [eventTz, browserTz]);
+
+  // Initialize state when switching event ID
   useEffect(() => {
     setMonth(event.defaultMonth);
+    setDisplayTz(event.granularity === 'date' ? event.timeZone || 'Asia/Tokyo' : browserTz);
     setHoveredMemberId(null);
     setPinnedMemberId(null);
     setHoveredSlotKey(null);
@@ -145,30 +206,55 @@ export function PollView({
     setClearedBackup(null);
     setPendingAction(null);
     setPasscodeInput('');
+    setDuplicateConflict(null);
+    setNeedRespPasscodePrompt(false);
+    setResponsePasscodeInput('');
+    setNewResponsePasscode('');
+    setRequiredMemberIds(new Set());
     if (!event.allowMaybe) setBrush('ok');
 
     const saved = getSavedIdentity(event.id);
     const existing = saved
       ? event.responses.find((r) => r.id === saved.responseId)
-      : undefined;
+      : event.responses.find((r) => r.isMine);
 
     if (existing) {
       setMyIdentityId(existing.id);
+      setMyEditToken(saved?.editToken);
       setEditingResponseId(existing.id);
       setName(existing.name);
       setComment(existing.comment);
       setDraftMarks({ ...existing.marks });
+      setUnavailableAll(Object.keys(existing.marks).length === 0);
     } else {
-      setMyIdentityId(null);
+      setMyIdentityId(saved?.responseId ?? null);
+      setMyEditToken(saved?.editToken);
       setEditingResponseId(null);
-      setName('');
+      setName(getLastDisplayName());
       setComment('');
       setDraftMarks({});
+      setUnavailableAll(false);
     }
 
-    const top = getTopCandidateBlocks(event, 1, locale)[0];
+    const top = getTopCandidateBlocks(event, 1, locale, displayTz)[0];
     setInspectedBlockId(event.decidedSlot ?? top?.id ?? null);
   }, [event.id]);
+
+  // Re-sync if an edit-token link just populated event.responses for this user
+  useEffect(() => {
+    const saved = getSavedIdentity(event.id);
+    if (!saved || editingResponseId) return;
+    const match = event.responses.find((r) => r.id === saved.responseId);
+    if (match && !myIdentityId) {
+      setMyIdentityId(match.id);
+      setMyEditToken(saved.editToken);
+      setEditingResponseId(match.id);
+      setName(match.name);
+      setComment(match.comment);
+      setDraftMarks({ ...match.marks });
+      setUnavailableAll(Object.keys(match.marks).length === 0);
+    }
+  }, [event.responses, event.id, editingResponseId, myIdentityId]);
 
   const allowedDates = useMemo(
     () => (event.candidateDates.length > 0 ? new Set(event.candidateDates) : null),
@@ -176,7 +262,49 @@ export function PollView({
   );
 
   const aggregates = useMemo(() => computeSlotAggregates(event), [event]);
-  const topBlocks = useMemo(() => getTopCandidateBlocks(event, 5, locale), [event, locale]);
+
+  // Top candidate blocks, optionally filtered to slots where ALL required members marked ○
+  const topBlocks = useMemo(() => {
+    const allBlocks = getTopCandidateBlocks(event, 12, locale, displayTz);
+    if (requiredMemberIds.size === 0) return allBlocks.slice(0, 5);
+    return allBlocks
+      .filter((blk) => {
+        const okSet = new Set(blk.ok.map((r) => r.id));
+        for (const reqId of requiredMemberIds) {
+          if (!okSet.has(reqId)) return false;
+        }
+        return true;
+      })
+      .slice(0, 5);
+  }, [event, locale, displayTz, requiredMemberIds]);
+
+  // Filtered aggregates for heatmap when required members are selected
+  const filteredAggregates = useMemo(() => {
+    if (requiredMemberIds.size === 0) return aggregates;
+    const next = new Map(aggregates);
+    for (const [k, agg] of next) {
+      const okSet = new Set(agg.ok.map((r) => r.id));
+      let matches = true;
+      for (const reqId of requiredMemberIds) {
+        if (!okSet.has(reqId)) {
+          matches = false;
+          break;
+        }
+      }
+      if (!matches) {
+        next.set(k, {
+          ...agg,
+          okCount: 0,
+          maybeCount: 0,
+          totalAvailable: 0,
+          score: 0,
+          ratio: 0,
+        });
+      }
+    }
+    return next;
+  }, [aggregates, requiredMemberIds]);
+
   const decidedSlotKeys = useMemo(
     () => expandDecidedSlotKeys(event, event.decidedSlot),
     [event],
@@ -200,7 +328,10 @@ export function PollView({
   const hoveredBusyEvents = hoveredBusyKey ? busyMap.get(hoveredBusyKey) ?? null : null;
 
   const mySavedResponse = useMemo(
-    () => (myIdentityId ? event.responses.find((r) => r.id === myIdentityId) ?? null : null),
+    () =>
+      myIdentityId
+        ? event.responses.find((r) => r.id === myIdentityId) ?? null
+        : event.responses.find((r) => r.isMine) ?? null,
     [myIdentityId, event.responses],
   );
 
@@ -226,11 +357,11 @@ export function PollView({
       return false;
     }
     return (
-      name.trim().length > 0 ||
       comment.trim().length > 0 ||
-      Object.keys(draftMarks).length > 0
+      Object.keys(draftMarks).length > 0 ||
+      unavailableAll
     );
-  }, [closed, editingTarget, name, comment, draftMarks]);
+  }, [closed, editingTarget, name, comment, draftMarks, unavailableAll]);
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
@@ -241,6 +372,28 @@ export function PollView({
       onDirtyChange?.(false);
     };
   }, [onDirtyChange]);
+
+  // Lightweight live sync while viewing results (skips when tab hidden or actively editing)
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (isDirty) return;
+      const saved = getSavedIdentity(event.id);
+      const tracked = getTrackedEvent(event.id);
+      void fetchEvent(event.id, {
+        creatorToken: tracked?.creatorToken,
+        editToken: saved?.editToken,
+        responseId: saved?.responseId,
+      })
+        .then((fresh) => {
+          onEventUpdated(fresh);
+        })
+        .catch(() => {
+          // ignore transient offline poll
+        });
+    }, 25000);
+    return () => window.clearInterval(interval);
+  }, [event.id, isDirty, onEventUpdated]);
 
   const { okCount, maybeCount, totalSelected } = useMemo(() => {
     let ok = 0;
@@ -261,7 +414,6 @@ export function PollView({
     [activeMemberId, event.responses],
   );
 
-  // Active inspected detail (hovered slot takes live priority, otherwise pinned block/slot, otherwise top candidate)
   const activeDetail = useMemo<{
     slotKey: string;
     label: string;
@@ -270,12 +422,14 @@ export function PollView({
     unavailable: PollResponse[];
     highlightKeys: Set<string>;
   } | null>(() => {
+    if (event.resultsRestricted) return null;
+
     if (hoveredSlotKey) {
       const agg = aggregates.get(hoveredSlotKey);
       if (agg) {
         return {
           slotKey: hoveredSlotKey,
-          label: formatSlotKeyJa(event, hoveredSlotKey, locale),
+          label: formatSlotKeyJa(event, hoveredSlotKey, locale, displayTz),
           ok: agg.ok,
           maybe: agg.maybe,
           unavailable: agg.unavailable,
@@ -296,7 +450,7 @@ export function PollView({
       );
       return {
         slotKey: matchedBlock.id,
-        label: formatSlotKeyJa(event, matchedBlock.id, locale),
+        label: formatSlotKeyJa(event, matchedBlock.id, locale, displayTz),
         ok: matchedBlock.ok,
         maybe: matchedBlock.maybe,
         unavailable,
@@ -308,7 +462,7 @@ export function PollView({
     if (singleAgg) {
       return {
         slotKey: targetId,
-        label: formatSlotKeyJa(event, targetId, locale),
+        label: formatSlotKeyJa(event, targetId, locale, displayTz),
         ok: singleAgg.ok,
         maybe: singleAgg.maybe,
         unavailable: singleAgg.unavailable,
@@ -316,14 +470,13 @@ export function PollView({
       };
     }
 
-    // Fallback for a decided merged range not in top 5
     const keys = expandDecidedSlotKeys(event, targetId);
     const firstKey = Array.from(keys)[0];
     const firstAgg = firstKey ? aggregates.get(firstKey) : undefined;
     if (firstAgg) {
       return {
         slotKey: targetId,
-        label: formatSlotKeyJa(event, targetId, locale),
+        label: formatSlotKeyJa(event, targetId, locale, displayTz),
         ok: firstAgg.ok,
         maybe: firstAgg.maybe,
         unavailable: firstAgg.unavailable,
@@ -331,11 +484,12 @@ export function PollView({
       };
     }
     return null;
-  }, [hoveredSlotKey, inspectedBlockId, topBlocks, aggregates, event, locale]);
+  }, [hoveredSlotKey, inspectedBlockId, topBlocks, aggregates, event, locale, displayTz]);
 
   const handleDraftChange = (next: Record<string, Availability>) => {
     setClearedBackup(null);
     setDraftMarks(next);
+    if (Object.keys(next).length > 0) setUnavailableAll(false);
   };
 
   const handleClear = () => {
@@ -348,6 +502,17 @@ export function PollView({
     if (!clearedBackup) return;
     setDraftMarks(clearedBackup);
     setClearedBackup(null);
+    setUnavailableAll(false);
+  };
+
+  const handleToggleUnavailableAll = () => {
+    if (unavailableAll) {
+      setUnavailableAll(false);
+    } else {
+      if (totalSelected > 0) setClearedBackup({ ...draftMarks });
+      setDraftMarks({});
+      setUnavailableAll(true);
+    }
   };
 
   const handleAutoFillFree = () => {
@@ -355,6 +520,7 @@ export function PollView({
     const count = Object.keys(autoMarks).length;
     setClearedBackup(totalSelected > 0 ? { ...draftMarks } : null);
     setDraftMarks(autoMarks);
+    setUnavailableAll(count === 0);
     onToast(t('poll.toastAutoFilled', { count, unit: unitLabel }));
   };
 
@@ -362,11 +528,8 @@ export function PollView({
     let removed = 0;
     const next: Record<string, Availability> = {};
     for (const [k, v] of Object.entries(draftMarks)) {
-      if (busyMap.has(k)) {
-        removed++;
-      } else {
-        next[k] = v;
-      }
+      if (busyMap.has(k)) removed++;
+      else next[k] = v;
     }
     if (removed === 0) {
       onToast(t('poll.toastNoOverlap'));
@@ -382,7 +545,13 @@ export function PollView({
     setName(resp.name);
     setComment(resp.comment);
     setDraftMarks({ ...resp.marks });
+    setUnavailableAll(Object.keys(resp.marks).length === 0);
     setClearedBackup(null);
+    setDuplicateConflict(null);
+    setResponsePasscodeInput('');
+    setNeedRespPasscodePrompt(
+      Boolean(resp.hasPasscode && !isOrganizer && resp.id !== myIdentityId),
+    );
     onViewModeChange('answer');
   };
 
@@ -391,66 +560,142 @@ export function PollView({
     setName('');
     setComment('');
     setDraftMarks({});
+    setUnavailableAll(false);
     setClearedBackup(null);
+    setDuplicateConflict(null);
+    setNeedRespPasscodePrompt(false);
+    setResponsePasscodeInput('');
+    setNewResponsePasscode('');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const toggleRequiredMember = useCallback((id: string) => {
+    setRequiredMemberIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const performSubmit = async (allowDuplicateName = false) => {
     if (!name.trim()) {
       onToast(t('poll.toastNeedName'));
       return;
     }
-    if (totalSelected === 0) {
+    if (totalSelected === 0 && !unavailableAll) {
       onToast(t('poll.toastNeedSlot', { unit: unitLabel }));
       return;
     }
     setSaving(true);
+    setDuplicateConflict(null);
     try {
+      const saved = getSavedIdentity(event.id);
+      const isEditingMine = Boolean(editingResponseId && saved?.responseId === editingResponseId);
       const result = await submitResponseApi(event.id, {
         responseId: editingResponseId ?? undefined,
         name: name.trim(),
         comment: comment.trim(),
-        marks: draftMarks,
+        marks: unavailableAll ? {} : draftMarks,
+        editToken: isEditingMine ? (myEditToken ?? saved?.editToken) : undefined,
+        responsePasscode: responsePasscodeInput.trim() || undefined,
+        newResponsePasscode: showRespPassField ? newResponsePasscode.trim() : undefined,
+        allowDuplicateName,
+        creatorToken,
       });
-      setSavedIdentity(event.id, {
-        responseId: result.response.id,
-        name: result.response.name,
-        updatedAt: result.response.updatedAt,
-      });
-      setMyIdentityId(result.response.id);
+
+      const resolvedEditToken =
+        result.editToken ?? (isEditingMine ? (myEditToken ?? saved?.editToken) : undefined);
+
+      // Save as my local identity when creating new or updating my own response
+      if (!editingResponseId || isEditingMine) {
+        setSavedIdentity(event.id, {
+          responseId: result.response.id,
+          name: result.response.name,
+          editToken: resolvedEditToken,
+          updatedAt: result.response.updatedAt,
+        });
+        setMyIdentityId(result.response.id);
+        setMyEditToken(resolvedEditToken);
+      }
       setEditingResponseId(result.response.id);
+      setNeedRespPasscodePrompt(false);
+      setResponsePasscodeInput('');
+      setShowRespPassField(false);
       onEventUpdated(result.event);
       onToast(
         editingResponseId
           ? t('poll.toastResponseUpdated')
           : t('poll.toastResponseSaved'),
       );
-      onViewModeChange('results');
+      if (!result.event.resultsRestricted) {
+        onViewModeChange('results');
+      }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : t('poll.toastSaveFailed'));
+      if (err instanceof ApiError && err.code === 'DUPLICATE_NAME') {
+        setDuplicateConflict({ existingResponseId: err.existingResponseId });
+      } else if (err instanceof ApiError && err.code === 'RESPONSE_PASSCODE_REQUIRED') {
+        setNeedRespPasscodePrompt(true);
+        onToast(err.message);
+      } else {
+        onToast(err instanceof Error ? err.message : t('poll.toastSaveFailed'));
+      }
     } finally {
       setSaving(false);
     }
   };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performSubmit(false);
+  };
+
   const handleDeleteResponse = async (respId: string) => {
     setSaving(true);
     try {
-      const result = await deleteResponseApi(event.id, respId);
-      if (editingResponseId === respId) {
-        startFreshResponse();
-      }
+      const saved = getSavedIdentity(event.id);
+      const result = await deleteResponseApi(event.id, respId, {
+        editToken: saved?.responseId === respId ? (myEditToken ?? saved?.editToken) : undefined,
+        responsePasscode: responsePasscodeInput.trim() || undefined,
+        creatorToken,
+      });
+      if (editingResponseId === respId) startFreshResponse();
       if (myIdentityId === respId) {
         clearSavedIdentity(event.id);
         setMyIdentityId(null);
+        setMyEditToken(undefined);
       }
       if (pinnedMemberId === respId) setPinnedMemberId(null);
       onEventUpdated(result.event);
       onToast(t('poll.toastResponseDeleted'));
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'RESPONSE_PASSCODE_REQUIRED') {
+        setNeedRespPasscodePrompt(true);
+      }
       onToast(err instanceof Error ? err.message : t('poll.toastDeleteFailed'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleUnlockOrganizerResults = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unlockPasscode.trim()) return;
+    setUnlocking(true);
+    try {
+      const ev = await fetchEvent(event.id, {
+        organizerPasscode: unlockPasscode.trim(),
+      });
+      if (ev.isOrganizer) {
+        onEventUpdated(ev);
+        setUnlockPasscode('');
+        onToast(t('poll.toastUnlocked'));
+      } else {
+        onToast(t('poll.toastWrongPasscode'));
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : t('poll.toastWrongPasscode'));
+    } finally {
+      setUnlocking(false);
     }
   };
 
@@ -458,7 +703,6 @@ export function PollView({
     action: { type: 'decide'; slotKey: string } | { type: 'toggleClose' },
     passcode?: string,
   ) => {
-    const creatorToken = getTrackedEvent(event.id)?.creatorToken;
     try {
       if (action.type === 'decide') {
         const nextDecided = event.decidedSlot === action.slotKey ? null : action.slotKey;
@@ -471,7 +715,7 @@ export function PollView({
         onToast(
           nextDecided
             ? t('poll.toastDecided', {
-                slot: formatSlotKeyJa(event, nextDecided, locale),
+                slot: formatSlotKeyJa(event, nextDecided, locale, displayTz),
               })
             : t('poll.toastUndecided'),
         );
@@ -494,16 +738,66 @@ export function PollView({
   const triggerOrganizerAction = (
     action: { type: 'decide'; slotKey: string } | { type: 'toggleClose' },
   ) => {
-    const creatorToken = getTrackedEvent(event.id)?.creatorToken;
-    if (event.hasPasscode && !creatorToken) {
+    if (!creatorToken && event.hasPasscode) {
       setPendingAction(action);
+      return;
+    }
+    if (!isOrganizer) {
+      onToast(t('poll.toastOrganizerOnly'));
       return;
     }
     void executeOrganizerAction(action);
   };
 
+  const shareOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const answerUrl = `${shareOrigin}/e/${event.id}`;
+  const resultsUrl = `${shareOrigin}/e/${event.id}?view=results`;
+  const manageUrl = creatorToken ? `${shareOrigin}/e/${event.id}#manage=${creatorToken}` : null;
+  const personalEditUrl =
+    myIdentityId && myEditToken
+      ? `${shareOrigin}/e/${event.id}#edit=${myIdentityId}.${myEditToken}`
+      : null;
+
+  const inviteMessage = useMemo(() => {
+    const lines = [`【日程調整】${event.title}`];
+    if (event.candidateDates.length > 0) {
+      const s = formatDateShortJa(event.candidateDates[0], locale);
+      const e = formatDateShortJa(event.candidateDates[event.candidateDates.length - 1], locale);
+      lines.push(`候補: ${s === e ? s : `${s} 〜 ${e}`}`);
+    }
+    if (event.deadline) {
+      lines.push(`締切: ${formatDeadlineShortJa(event.deadline, locale)}`);
+    }
+    if (event.description) lines.push(event.description);
+    lines.push(answerUrl);
+    return lines.join('\n');
+  }, [event, locale, answerUrl]);
+
+  const decisionAnnouncement = useMemo(() => {
+    if (!event.decidedSlot) return '';
+    const slotText = formatSlotKeyJa(event, event.decidedSlot, locale, displayTz);
+    const lines = [`【日程確定】${event.title}`, `日時: ${slotText}`];
+    const agg = aggregates.get(event.decidedSlot);
+    if (agg && agg.ok.length > 0) {
+      lines.push(`参加(○): ${agg.ok.map((r) => r.name).join('・')}`);
+    }
+    lines.push(`Googleカレンダーに追加: ${buildGoogleCalendarUrl(event, event.decidedSlot)}`);
+    lines.push(resultsUrl);
+    return lines.join('\n');
+  }, [event, locale, displayTz, aggregates, resultsUrl]);
+
+  const copyPlainText = async (text: string, toastMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(toastMsg);
+    } catch {
+      onToast(t('app.toast.copyFailed'));
+    }
+  };
+
   const cardStatusText = useMemo(() => {
     if (viewMode === 'answer') {
+      if (unavailableAll) return t('poll.unavailableAllBadge');
       if (totalSelected === 0) return t('poll.statusUnselected');
       if (maybeCount > 0 && okCount > 0) return `○ ${okCount} · △ ${maybeCount}`;
       if (maybeCount > 0) return `△ ${maybeCount}${unitLabel}`;
@@ -511,17 +805,20 @@ export function PollView({
     }
     if (activeMember) {
       const mCount = Object.keys(activeMember.marks).length;
-      return `${activeMember.name} · ${mCount}${unitLabel}`;
+      return mCount === 0
+        ? `${activeMember.name} · ${t('poll.unavailableShort')}`
+        : `${activeMember.name} · ${mCount}${unitLabel}`;
     }
-    return t('poll.statusResponses', { count: event.responses.length });
+    return t('poll.statusResponses', { count: event.responseCount });
   }, [
     viewMode,
+    unavailableAll,
     totalSelected,
     okCount,
     maybeCount,
     unitLabel,
     activeMember,
-    event.responses.length,
+    event.responseCount,
     t,
   ]);
 
@@ -530,7 +827,7 @@ export function PollView({
       ? t('common.clear')
       : pinnedMemberId
         ? t('poll.actionResetFilter')
-        : heatmapFilter !== 'all'
+        : heatmapFilter !== 'all' || requiredMemberIds.size > 0
           ? t('poll.actionShowAll')
           : undefined;
 
@@ -539,8 +836,9 @@ export function PollView({
       handleClear();
     } else if (pinnedMemberId) {
       setPinnedMemberId(null);
-    } else if (heatmapFilter !== 'all') {
+    } else {
       setHeatmapFilter('all');
+      setRequiredMemberIds(new Set());
     }
   };
 
@@ -549,13 +847,15 @@ export function PollView({
       ? t('common.granularity.date')
       : event.granularity === 'period'
         ? t('common.granularity.period')
-        : t('common.granularity.minutes', { minutes: event.timeConfig.stepMinutes });
+        : event.granularity === 'custom'
+          ? t('common.granularity.custom')
+          : t('common.granularity.minutes', { minutes: event.timeConfig.stepMinutes });
 
   return (
     <main className="mx-auto w-full max-w-[1060px] px-4 pb-16 sm:px-8">
       {/* Newly created share banner */}
       {justCreated && (
-        <div className="animate-gentle-in mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--hairline-strong)] bg-[#fefffd] px-4 py-3">
+        <div className="animate-gentle-in mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--hairline-strong)] bg-[#fefffd]/92 px-4 py-3 backdrop-blur-md">
           <div className="text-[13.5px] text-[#17161b]">
             <span className="font-semibold">{t('poll.createdBannerLead')}</span>
             <span className="ml-1.5 text-[#5e605c]">{t('poll.createdBannerSub')}</span>
@@ -563,8 +863,8 @@ export function PollView({
           <div className="flex flex-wrap items-center gap-2">
             <GlassButton
               type="button"
-              tint="#17161b"
-              style={{ color: '#fefffd' }}
+              tint={primaryTint}
+              style={{ color: primaryColor }}
               onClick={() => onCopyUrl('answer')}
               className="text-[12px] font-medium"
             >
@@ -573,12 +873,30 @@ export function PollView({
             </GlassButton>
             <GlassButton
               type="button"
-              onClick={() => onCopyUrl('results')}
+              onClick={() => void copyPlainText(inviteMessage, t('qr.toastCopiedInvite'))}
               className="text-[12px] font-medium"
             >
-              <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>{t('poll.copyResultsBtn')}</span>
+              <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>{t('qr.copyInviteText')}</span>
             </GlassButton>
+            <GlassButton
+              type="button"
+              onClick={onOpenQr}
+              className="text-[12px] font-medium"
+            >
+              <QrCode className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>QR</span>
+            </GlassButton>
+            {manageUrl && (
+              <GlassButton
+                type="button"
+                onClick={() => onCopyUrl('manage')}
+                className="text-[12px] font-medium"
+              >
+                <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>{t('poll.copyManageBtn')}</span>
+              </GlassButton>
+            )}
             {onDismissCreated && (
               <GlassButton
                 type="button"
@@ -594,10 +912,9 @@ export function PollView({
       )}
 
       <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-10">
-        {/* Left primary stage: Mode Switcher + Double-Bezel Liquid Surface */}
+        {/* Left primary stage: Mode Switcher + Double-Bezel Liquid Surface (or Matrix Table) */}
         <section className="w-full flex-1 lg:max-w-[616px]">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 px-1">
-            {/* Authentic @glass-hq/liquid-glass floating segmented controls */}
             <GlassSegmented
               glass
               kind="tabs"
@@ -611,7 +928,7 @@ export function PollView({
               <GlassSegmentedItem value="results">
                 <span>{t('poll.tabResults')}</span>
                 <span className="text-[12px] opacity-55 tabular-nums">
-                  {event.responses.length}
+                  {event.responseCount}
                 </span>
               </GlassSegmentedItem>
             </GlassSegmented>
@@ -634,31 +951,125 @@ export function PollView({
                   </GlassSegmentedItem>
                 </GlassSegmented>
               ) : (
-                <span className="text-[12px] text-[#8a8d87]">
+                <span className="cover-caption-pill text-[12px] text-[#8a8d87]">
                   {t('poll.okOnlyNotice')}
                 </span>
               )
-            ) : (
-              <GlassSegmented
-                glass
-                aria-label={t('poll.filterAria')}
-                value={pinnedMemberId ? 'all' : heatmapFilter}
-                onValueChange={(key) => {
-                  setPinnedMemberId(null);
-                  setHeatmapFilter(key as HeatmapFilter);
-                }}
-              >
-                <GlassSegmentedItem value="all">{t('poll.filterAll')}</GlassSegmentedItem>
-                <GlassSegmentedItem value="majority">
-                  {t('poll.filterMajority')}
-                </GlassSegmentedItem>
-                <GlassSegmentedItem value="best">{t('poll.filterBest')}</GlassSegmentedItem>
-              </GlassSegmented>
-            )}
+            ) : !event.resultsRestricted ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {resultsDisplay === 'visual' && (
+                  <GlassSegmented
+                    glass
+                    aria-label={t('poll.filterAria')}
+                    value={pinnedMemberId ? 'all' : heatmapFilter}
+                    onValueChange={(key) => {
+                      setPinnedMemberId(null);
+                      setHeatmapFilter(key as HeatmapFilter);
+                    }}
+                  >
+                    <GlassSegmentedItem value="all">{t('poll.filterAll')}</GlassSegmentedItem>
+                    <GlassSegmentedItem value="majority">
+                      {t('poll.filterMajority')}
+                    </GlassSegmentedItem>
+                    <GlassSegmentedItem value="best">{t('poll.filterBest')}</GlassSegmentedItem>
+                  </GlassSegmented>
+                )}
+                <GlassSegmented
+                  glass
+                  aria-label={t('matrix.viewSwitchAria')}
+                  value={resultsDisplay}
+                  onValueChange={(v) => setResultsDisplay(v as 'visual' | 'matrix')}
+                >
+                  <GlassSegmentedItem value="visual">
+                    <Grid2x2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </GlassSegmentedItem>
+                  <GlassSegmentedItem value="matrix">
+                    <Table2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </GlassSegmentedItem>
+                </GlassSegmented>
+              </div>
+            ) : null}
           </div>
 
-          {/* Centerpiece Liquid Surface: Monthly Calendar OR Time-Slot Grid */}
-          {event.granularity === 'date' ? (
+          {/* Centerpiece Surface */}
+          {viewMode === 'results' && event.resultsRestricted ? (
+            <div className="bezel-frame">
+              <div className="bezel-card flex flex-col items-center px-6 py-14 text-center">
+                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#ebedea] text-[#17161b]">
+                  <EyeOff className="h-5 w-5" strokeWidth={1.75} />
+                </div>
+                <h2 className="mt-4 text-[17px] font-semibold tracking-[-0.02em] text-[#17161b]">
+                  {t('poll.restrictedTitle')}
+                </h2>
+                <p className="mt-1.5 max-w-[380px] text-[13px] leading-relaxed text-[#5e605c]">
+                  {t('poll.restrictedDesc', { count: event.responseCount })}
+                </p>
+
+                {event.hasPasscode && (
+                  <form
+                    onSubmit={handleUnlockOrganizerResults}
+                    className="mt-5 flex w-full max-w-[300px] items-center gap-2"
+                  >
+                    <input
+                      type="password"
+                      value={unlockPasscode}
+                      onChange={(e) => setUnlockPasscode(e.target.value)}
+                      placeholder={t('poll.passcodePlaceholder')}
+                      className="apple-input min-w-0 flex-1 px-3 py-2 text-[13px]"
+                    />
+                    <GlassButton
+                      type="submit"
+                      tint={primaryTint}
+                      style={{ color: primaryColor }}
+                      disabled={unlocking || !unlockPasscode.trim()}
+                      className="shrink-0 text-[12.5px] font-medium"
+                    >
+                      {t('poll.unlockBtn')}
+                    </GlassButton>
+                  </form>
+                )}
+              </div>
+            </div>
+          ) : viewMode === 'results' && resultsDisplay === 'matrix' ? (
+            <ResultsMatrixView
+              event={event}
+              aggregates={aggregates}
+              requiredMemberIds={requiredMemberIds}
+              onToggleRequiredMember={toggleRequiredMember}
+              inspectedSlot={activeDetail?.slotKey ?? null}
+              onInspectSlot={setInspectedBlockId}
+              displayTimeZone={displayTz}
+              onToast={onToast}
+            />
+          ) : event.granularity === 'custom' ? (
+            <CustomSlotsGrid
+              mode={viewMode === 'answer' ? 'answer' : 'heatmap'}
+              slots={event.timeConfig.customSlots ?? []}
+              marks={draftMarks}
+              brush={brush}
+              allowMaybe={event.allowMaybe}
+              onChangeMarks={handleDraftChange}
+              statusText={cardStatusText}
+              actionLabel={cardActionLabel}
+              actionDisabled={viewMode === 'answer' && totalSelected === 0}
+              onAction={handleCardAction}
+              aggregates={filteredAggregates}
+              totalRespondents={event.responses.length}
+              heatmapFilter={heatmapFilter}
+              focusedRespondentMarks={
+                viewMode === 'results' ? activeMember?.marks ?? null : null
+              }
+              inspectedSlot={activeDetail?.slotKey ?? null}
+              onInspectSlot={setInspectedBlockId}
+              onHoverSlot={setHoveredSlotKey}
+              decidedSlot={event.decidedSlot}
+              busyMap={busyMap}
+              onHoverBusy={setHoveredBusyKey}
+              readOnly={closed}
+              eventTimeZone={eventTz}
+              displayTimeZone={displayTz}
+            />
+          ) : event.granularity === 'date' ? (
             <LiquidCalendar
               mode={viewMode === 'answer' ? 'answer' : 'heatmap'}
               month={month}
@@ -672,7 +1083,7 @@ export function PollView({
               actionLabel={cardActionLabel}
               actionDisabled={viewMode === 'answer' && totalSelected === 0}
               onAction={handleCardAction}
-              aggregates={aggregates}
+              aggregates={filteredAggregates}
               totalRespondents={event.responses.length}
               heatmapFilter={heatmapFilter}
               focusedRespondentMarks={
@@ -701,7 +1112,7 @@ export function PollView({
               actionLabel={cardActionLabel}
               actionDisabled={viewMode === 'answer' && totalSelected === 0}
               onAction={handleCardAction}
-              aggregates={aggregates}
+              aggregates={filteredAggregates}
               totalRespondents={event.responses.length}
               heatmapFilter={heatmapFilter}
               focusedRespondentMarks={
@@ -717,110 +1128,118 @@ export function PollView({
               bufferMinutes={bufferMinutes}
               onHoverBusy={setHoveredBusyKey}
               readOnly={closed}
+              eventTimeZone={eventTz}
+              displayTimeZone={displayTz}
             />
           )}
 
           {/* Quiet caption / live personal busy event readout below card */}
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-2 text-[12px] text-[#8a8d87]">
-            {viewMode === 'answer' ? (
-              hoveredBusyEvents && hoveredBusyKey ? (
-                <span className="inline-flex items-center gap-1.5 text-[#9b4d31]">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
-                  <span>
-                    {t('poll.myBusyPrefix')}
-                    {hoveredBusyEvents
-                      .map((ev) => `${formatExternalEventTime(ev, locale)} ${ev.title}`)
-                      .join(' · ')}
+          <div className="mt-3 px-1">
+            <div className="cover-caption-pill flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87]">
+              {viewMode === 'answer' ? (
+                hoveredBusyEvents && hoveredBusyKey ? (
+                  <span className="inline-flex items-center gap-1.5 text-[#9b4d31]">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
+                    <span>
+                      {t('poll.myBusyPrefix')}
+                      {hoveredBusyEvents
+                        .map((ev) => `${formatExternalEventTime(ev, locale)} ${ev.title}`)
+                        .join(' · ')}
+                    </span>
                   </span>
-                </span>
+                ) : (
+                  <>
+                    <span>
+                      {closed
+                        ? t('poll.closedNotice')
+                        : event.allowMaybe
+                          ? t('poll.hintWithMaybe')
+                          : t('poll.hintNoMaybe')}
+                    </span>
+                    <div className="flex items-center gap-3">
+                      {importedEvents.length > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[#9b4d31]">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#b85d3b]" />
+                          <span>{t('poll.busyPrivateTag')}</span>
+                        </span>
+                      )}
+                      {clearedBackup && (
+                        <button
+                          type="button"
+                          onClick={handleUndoClear}
+                          className="focus-ring inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[#17161b] transition-colors hover:bg-[#ebedea]"
+                        >
+                          <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                          <span>{t('poll.undoClear')}</span>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )
+              ) : activeMember ? (
+                <span>{t('poll.showingMember', { name: activeMember.name })}</span>
+              ) : resultsDisplay === 'matrix' ? (
+                <span>{t('matrix.requiredHint')}</span>
               ) : (
                 <>
-                  <span>
-                    {closed
-                      ? t('poll.closedNotice')
-                      : event.allowMaybe
-                        ? t('poll.hintWithMaybe')
-                        : t('poll.hintNoMaybe')}
-                  </span>
-                  <div className="flex items-center gap-3">
-                    {importedEvents.length > 0 && (
-                      <span className="inline-flex items-center gap-1 text-[#9b4d31]">
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#b85d3b]" />
-                        <span>{t('poll.busyPrivateTag')}</span>
-                      </span>
-                    )}
-                    {clearedBackup && (
-                      <button
-                        type="button"
-                        onClick={handleUndoClear}
-                        className="focus-ring inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[#17161b] transition-colors hover:bg-[#ebedea]"
-                      >
-                        <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                        <span>{t('poll.undoClear')}</span>
-                      </button>
-                    )}
+                  <span>{t('poll.heatmapHint')}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span>{t('poll.scaleLow')}</span>
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#e8ebe6]" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#d4d8d2]" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#565860]" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
+                    <span>{t('poll.scaleHigh')}</span>
                   </div>
                 </>
-              )
-            ) : activeMember ? (
-              <span>{t('poll.showingMember', { name: activeMember.name })}</span>
-            ) : (
-              <>
-                <span>{t('poll.heatmapHint')}</span>
-                <div className="flex items-center gap-1.5">
-                  <span>{t('poll.scaleLow')}</span>
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#e8ebe6]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#d4d8d2]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#565860]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
-                  <span>{t('poll.scaleHigh')}</span>
-                </div>
-              </>
-            )}
+              )}
+            </div>
           </div>
         </section>
 
         {/* Right contextual panel */}
-        <aside className="w-full shrink-0 lg:w-[356px] lg:pt-1">
+        <aside className="cover-side-panel w-full shrink-0 lg:w-[356px] lg:pt-1">
           {/* Event meta header */}
           <div className="border-b border-[var(--hairline)] pb-5">
             <div className="flex items-start justify-between gap-2.5">
               <h1 className="text-[20px] leading-snug font-semibold tracking-[-0.02em] text-[#17161b]">
                 {event.title}
               </h1>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <GlassButton
-                  type="button"
-                  onClick={onEditEvent}
-                  aria-label={t('poll.editEventAria')}
-                  title={t('poll.editEventAria')}
-                  className="text-[12px] font-medium"
-                >
-                  <SlidersHorizontal className="h-3 w-3" strokeWidth={1.75} />
-                  <span>{t('common.edit')}</span>
-                </GlassButton>
-                <GlassButton
-                  type="button"
-                  onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
-                  title={closed ? t('poll.reopenTitle') : t('poll.closeTitle')}
-                  className="text-[12px] font-medium"
-                >
-                  {closed ? (
-                    <>
-                      <Lock className="h-3 w-3" strokeWidth={1.75} />
-                      <span>{t('poll.statusClosed')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Unlock className="h-3 w-3" strokeWidth={1.75} />
-                      <span>{t('poll.statusOpen')}</span>
-                    </>
-                  )}
-                </GlassButton>
-              </div>
+              {(isOrganizer || event.hasPasscode) && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <GlassButton
+                    type="button"
+                    onClick={onEditEvent}
+                    aria-label={t('poll.editEventAria')}
+                    title={t('poll.editEventAria')}
+                    className="text-[12px] font-medium"
+                  >
+                    <SlidersHorizontal className="h-3 w-3" strokeWidth={1.75} />
+                    <span>{t('common.edit')}</span>
+                  </GlassButton>
+                  <GlassButton
+                    type="button"
+                    onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
+                    title={closed ? t('poll.reopenTitle') : t('poll.closeTitle')}
+                    className="text-[12px] font-medium"
+                  >
+                    {closed ? (
+                      <>
+                        <Lock className="h-3 w-3" strokeWidth={1.75} />
+                        <span>{t('poll.statusClosed')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="h-3 w-3" strokeWidth={1.75} />
+                        <span>{t('poll.statusOpen')}</span>
+                      </>
+                    )}
+                  </GlassButton>
+                </div>
+              )}
             </div>
 
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[#8a8d87] tabular-nums">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8a8d87] tabular-nums">
               <span>{granularityText}</span>
               {event.deadline && (
                 <>
@@ -835,7 +1254,63 @@ export function PollView({
                   </span>
                 </>
               )}
+              {event.resultsVisibility === 'anonymous' && (
+                <>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-1 text-[#5e605c]">
+                    <Shield className="h-3 w-3" strokeWidth={1.75} />
+                    <span>{t('poll.badgeAnonymous')}</span>
+                  </span>
+                </>
+              )}
+              {event.resultsVisibility === 'organizer_only' && (
+                <>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-1 text-[#5e605c]">
+                    <EyeOff className="h-3 w-3" strokeWidth={1.75} />
+                    <span>
+                      {isOrganizer ? t('poll.badgeOrganizerView') : t('poll.badgePrivate')}
+                    </span>
+                  </span>
+                </>
+              )}
             </div>
+
+            {/* Timezone switcher for timed/period/custom polls */}
+            {event.granularity !== 'date' && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => setShowTzMenu((v) => !v)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#f4f5f2] px-2.5 py-0.5 text-[#5e605c] transition-colors hover:text-[#17161b]"
+                >
+                  <Globe className="h-3 w-3" strokeWidth={1.75} />
+                  <span>{formatTimeZoneShort(displayTz)}</span>
+                  {displayTz !== eventTz && (
+                    <span className="text-[10px] opacity-70">
+                      ({t('poll.tzConverted')})
+                    </span>
+                  )}
+                </button>
+                {showTzMenu && (
+                  <select
+                    value={displayTz}
+                    onChange={(e) => {
+                      setDisplayTz(e.target.value);
+                      setShowTzMenu(false);
+                    }}
+                    aria-label={t('create.timeZoneLabel')}
+                    className="rounded-lg bg-[#f4f5f2] px-2 py-0.5 text-[11.5px] text-[#17161b] focus:outline-none"
+                  >
+                    {tzOptions.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {formatTimeZoneShort(tz)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
 
             {event.description && (
               <p className="mt-2.5 text-[13.5px] leading-relaxed text-[#5e605c]">
@@ -843,40 +1318,52 @@ export function PollView({
               </p>
             )}
 
-            {/* Decided slot banner */}
+            {/* Decided slot banner + Decision announcement copy */}
             {event.decidedSlot && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#ebedea] px-3.5 py-2.5">
-                <div className="min-w-0">
-                  <div className="text-[11px] font-medium text-[#5e605c]">
-                    {t('poll.decidedTitle')}
+              <div className="mt-4 space-y-2.5 rounded-2xl bg-[#ebedea] px-3.5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-medium text-[#5e605c]">
+                      {t('poll.decidedTitle')}
+                    </div>
+                    <div className="text-[13.5px] font-semibold text-[#17161b] tabular-nums">
+                      {formatSlotKeyJa(event, event.decidedSlot, locale, displayTz)}
+                    </div>
                   </div>
-                  <div className="text-[13.5px] font-semibold text-[#17161b] tabular-nums">
-                    {formatSlotKeyJa(event, event.decidedSlot, locale)}
-                  </div>
+                  <GlassGroup spacing={6} className="flex items-center gap-1.5">
+                    <GlassButton
+                      render={
+                        <a
+                          href={buildGoogleCalendarUrl(event, event.decidedSlot)}
+                          target="_blank"
+                          rel="noreferrer"
+                        />
+                      }
+                      className="text-[12px] font-medium"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Google</span>
+                    </GlassButton>
+                    <GlassButton
+                      type="button"
+                      onClick={() => downloadIcsFile(event, event.decidedSlot!)}
+                      className="text-[12px] font-medium"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>.ics</span>
+                    </GlassButton>
+                  </GlassGroup>
                 </div>
-                <GlassGroup spacing={6} className="flex items-center gap-1.5">
-                  <GlassButton
-                    render={
-                      <a
-                        href={buildGoogleCalendarUrl(event, event.decidedSlot)}
-                        target="_blank"
-                        rel="noreferrer"
-                      />
-                    }
-                    className="text-[12px] font-medium"
-                  >
-                    <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>Google</span>
-                  </GlassButton>
-                  <GlassButton
-                    type="button"
-                    onClick={() => downloadIcsFile(event, event.decidedSlot!)}
-                    className="text-[12px] font-medium"
-                  >
-                    <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>.ics</span>
-                  </GlassButton>
-                </GlassGroup>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyPlainText(decisionAnnouncement, t('poll.toastCopiedAnnouncement'))
+                  }
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#fefffd]/80 px-2.5 py-1 text-[11.5px] font-medium text-[#17161b] transition-colors hover:bg-[#fefffd]"
+                >
+                  <Copy className="h-3 w-3" strokeWidth={1.75} />
+                  <span>{t('poll.copyAnnouncementBtn')}</span>
+                </button>
               </div>
             )}
 
@@ -943,22 +1430,38 @@ export function PollView({
                 />
               )}
 
-              {/* Clear indicator when editing an existing response */}
+              {/* Clear indicator when editing an existing response + personal cross-device edit link */}
               {editingResponseId && (
-                <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl bg-[#ebedea] px-3.5 py-2.5 text-[12.5px]">
-                  <span className="font-medium text-[#17161b]">
-                    {t('poll.editingBanner', {
-                      name: name || t('poll.editingFallbackName'),
-                    })}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={startFreshResponse}
-                    className="focus-ring inline-flex items-center gap-1 rounded-full bg-[#fefffd] px-2.5 py-1 text-[11.5px] font-medium text-[#5e605c] hover:text-[#17161b]"
-                  >
-                    <UserPlus className="h-3 w-3" strokeWidth={1.75} />
-                    <span>{t('poll.newPersonBtn')}</span>
-                  </button>
+                <div className="mb-4 space-y-2 rounded-2xl bg-[#ebedea] px-3.5 py-2.5 text-[12.5px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-[#17161b]">
+                      {t('poll.editingBanner', {
+                        name: name || t('poll.editingFallbackName'),
+                      })}
+                    </span>
+                    {event.allowMultipleResponses && (
+                      <button
+                        type="button"
+                        onClick={startFreshResponse}
+                        className="focus-ring inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#fefffd] px-2.5 py-1 text-[11.5px] font-medium text-[#5e605c] hover:text-[#17161b]"
+                      >
+                        <UserPlus className="h-3 w-3" strokeWidth={1.75} />
+                        <span>{t('poll.newPersonBtn')}</span>
+                      </button>
+                    )}
+                  </div>
+                  {personalEditUrl && editingResponseId === myIdentityId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyPlainText(personalEditUrl, t('poll.toastCopiedPersonalEdit'))
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-[#5e605c] transition-colors hover:text-[#17161b]"
+                    >
+                      <KeyRound className="h-3 w-3" strokeWidth={1.75} />
+                      <span>{t('poll.copyPersonalEditLink')}</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -976,7 +1479,10 @@ export function PollView({
                     maxLength={32}
                     disabled={closed}
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setDuplicateConflict(null);
+                    }}
                     placeholder={t('poll.namePlaceholder')}
                     className="apple-input w-full px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87] disabled:opacity-50"
                   />
@@ -1004,26 +1510,128 @@ export function PollView({
                   />
                 </div>
 
-                <div className="flex items-center justify-between text-[13px] text-[#5e605c] tabular-nums">
-                  <span>{t('poll.selectedSummary')}</span>
-                  <span>
-                    ○ {okCount}
-                    {unitLabel}
-                    {maybeCount > 0 ? ` · △ ${maybeCount}${unitLabel}` : ''}
-                  </span>
+                {/* Selected summary + "None work (unavailable all)" toggle */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[13px] text-[#5e605c] tabular-nums">
+                    <span>{t('poll.selectedSummary')}</span>
+                    <span>
+                      {unavailableAll
+                        ? t('poll.unavailableAllBadge')
+                        : `○ ${okCount}${unitLabel}${maybeCount > 0 ? ` · △ ${maybeCount}${unitLabel}` : ''}`}
+                    </span>
+                  </div>
+
+                  {!closed && (
+                    <button
+                      type="button"
+                      onClick={handleToggleUnavailableAll}
+                      aria-pressed={unavailableAll}
+                      className={`focus-ring flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2 text-[12px] font-medium transition-colors ${
+                        unavailableAll
+                          ? 'border-[#17161b] bg-[#17161b] text-[#fefffd]'
+                          : 'border-[var(--hairline)] bg-[#f4f5f2] text-[#5e605c] hover:text-[#17161b]'
+                      }`}
+                    >
+                      <span>{t('poll.unavailableAllBtn')}</span>
+                      {unavailableAll && <Check className="h-3.5 w-3.5" strokeWidth={2.2} />}
+                    </button>
+                  )}
                 </div>
+
+                {/* Optional response passcode for cross-device protection / unlocking */}
+                {!closed && (needRespPasscodePrompt ? (
+                  <div className="rounded-xl border border-[var(--hairline-strong)] bg-[#f4f5f2] p-3">
+                    <label htmlFor="resp-unlock-pass" className="block text-[12px] font-medium text-[#17161b]">
+                      {t('poll.respPassPromptLabel')}
+                    </label>
+                    <input
+                      id="resp-unlock-pass"
+                      type="password"
+                      value={responsePasscodeInput}
+                      onChange={(e) => setResponsePasscodeInput(e.target.value)}
+                      placeholder={t('poll.respPassPlaceholder')}
+                      className="apple-input mt-1.5 w-full px-3 py-1.5 text-[13px]"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowRespPassField((v) => !v)}
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[#8a8d87] transition-colors hover:text-[#17161b]"
+                    >
+                      <Lock className="h-3 w-3" strokeWidth={1.75} />
+                      <span>{t('poll.respPassToggle')}</span>
+                    </button>
+                    {showRespPassField && (
+                      <div className="mt-2 rounded-xl bg-[#f4f5f2] p-2.5">
+                        <input
+                          type="password"
+                          maxLength={24}
+                          value={newResponsePasscode}
+                          onChange={(e) => setNewResponsePasscode(e.target.value)}
+                          placeholder={t('poll.respPassSetPlaceholder')}
+                          className="apple-input w-full px-3 py-1.5 text-[12.5px]"
+                        />
+                        <p className="mt-1 text-[11px] text-[#8a8d87]">
+                          {t('poll.respPassHint')}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {/* Duplicate Name Conflict Resolution Card (prevents silent overwrite) */}
+                {duplicateConflict && (
+                  <div className="rounded-2xl border border-[#cf3e36]/30 bg-[#cf3e36]/8 p-3 text-[12px]">
+                    <div className="font-semibold text-[#17161b]">
+                      {t('poll.dupNameTitle', { name })}
+                    </div>
+                    <p className="mt-1 text-[#5e605c]">{t('poll.dupNameDesc')}</p>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <GlassButton
+                        type="button"
+                        tint={primaryTint}
+                        style={{ color: primaryColor }}
+                        onClick={() => void performSubmit(true)}
+                        className="text-[11.5px] font-medium"
+                      >
+                        {t('poll.dupCreateNew')}
+                      </GlassButton>
+                      {duplicateConflict.existingResponseId && (
+                        <GlassButton
+                          type="button"
+                          onClick={() => {
+                            const existing = event.responses.find(
+                              (r) => r.id === duplicateConflict.existingResponseId,
+                            );
+                            if (existing) startEditingResponse(existing);
+                          }}
+                          className="text-[11.5px] font-medium"
+                        >
+                          {t('poll.dupEditExisting')}
+                        </GlassButton>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-2 pt-1">
                   <GlassButton
                     type="submit"
-                    tint="#17161b"
+                    tint={primaryTint}
                     style={
                       {
-                        color: '#fefffd',
+                        color: primaryColor,
                         '--lg-button-height': '40px',
                       } as React.CSSProperties
                     }
-                    disabled={saving || closed || !name.trim() || totalSelected === 0}
+                    disabled={
+                      saving ||
+                      closed ||
+                      !name.trim() ||
+                      (totalSelected === 0 && !unavailableAll)
+                    }
                     className="flex-1 text-[14px] font-medium"
                   >
                     {saving
@@ -1049,93 +1657,161 @@ export function PollView({
                 </div>
               </form>
 
-              {/* Edit existing responses from any device */}
-              {event.responses.length > 0 && (
-                <div className="mt-7 border-t border-[var(--hairline)] pt-5">
-                  <div className="mb-2.5 flex items-center justify-between">
-                    <span className="text-[12px] font-medium text-[#5e605c]">
-                      {t('poll.existingHeading')}
-                    </span>
-                    <span className="text-[12px] text-[#8a8d87] tabular-nums">
-                      {t('common.personCount', { count: event.responses.length })}
-                    </span>
+              {/* Edit existing responses from any device (public / organizer view only) */}
+              {!event.resultsRestricted &&
+                event.resultsVisibility === 'public' &&
+                event.responses.length > 0 && (
+                  <div className="mt-7 border-t border-[var(--hairline)] pt-5">
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <span className="text-[12px] font-medium text-[#5e605c]">
+                        {t('poll.existingHeading')}
+                      </span>
+                      <span className="text-[12px] text-[#8a8d87] tabular-nums">
+                        {t('common.personCount', { count: event.responseCount })}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {event.responses.map((resp) => {
+                        const active = editingResponseId === resp.id;
+                        const isMine = myIdentityId === resp.id || resp.isMine;
+                        return (
+                          <button
+                            key={resp.id}
+                            type="button"
+                            onClick={() =>
+                              active ? startFreshResponse() : startEditingResponse(resp)
+                            }
+                            className={`focus-ring inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[13px] font-medium transition-colors ${
+                              active
+                                ? 'bg-[#17161b] text-[#fefffd]'
+                                : 'bg-[#ebedea] text-[#17161b] hover:bg-[#e1e4df]'
+                            }`}
+                          >
+                            {resp.hasPasscode && (
+                              <Lock className="h-2.5 w-2.5 opacity-60" strokeWidth={2} />
+                            )}
+                            <span>{resp.name}</span>
+                            {isMine && (
+                              <span
+                                className={`text-[10px] ${
+                                  active ? 'text-[#fefffd]/70' : 'text-[#8a8d87]'
+                                }`}
+                              >
+                                {t('poll.meBadge')}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {event.responses.map((resp) => {
-                      const active = editingResponseId === resp.id;
-                      const isMine = myIdentityId === resp.id;
-                      return (
-                        <button
-                          key={resp.id}
-                          type="button"
-                          onClick={() =>
-                            active ? startFreshResponse() : startEditingResponse(resp)
-                          }
-                          className={`focus-ring inline-flex items-center gap-1 rounded-full px-3 py-1 text-[13px] font-medium transition-colors ${
-                            active
-                              ? 'bg-[#17161b] text-[#fefffd]'
-                              : 'bg-[#ebedea] text-[#17161b] hover:bg-[#e1e4df]'
-                          }`}
-                        >
-                          <span>{resp.name}</span>
-                          {isMine && (
-                            <span
-                              className={`text-[10px] ${
-                                active ? 'text-[#fefffd]/70' : 'text-[#8a8d87]'
-                              }`}
-                            >
-                              {t('poll.meBadge')}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                )}
+            </div>
+          ) : event.resultsRestricted ? (
+            <div className="space-y-4 pt-5">
+              {!closed && (
+                <GlassButton
+                  type="button"
+                  tint={primaryTint}
+                  style={{ color: primaryColor, width: '100%' }}
+                  onClick={() => onViewModeChange('answer')}
+                  className="text-[13px] font-medium"
+                >
+                  <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>
+                    {mySavedResponse ? t('poll.tabEditAnswer') : t('poll.answerNowBtn')}
+                  </span>
+                </GlassButton>
+              )}
+              {personalEditUrl && (
+                <GlassButton
+                  type="button"
+                  style={{ width: '100%' }}
+                  onClick={() =>
+                    void copyPlainText(personalEditUrl, t('poll.toastCopiedPersonalEdit'))
+                  }
+                  className="text-[12.5px] font-medium"
+                >
+                  <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>{t('poll.copyPersonalEditLink')}</span>
+                </GlassButton>
               )}
             </div>
           ) : (
             /* Results-Only View Panel */
             <div className="space-y-6 pt-5">
-              {/* Quick self-edit / participate bar */}
+              {/* Quick self-edit / participate + personal edit link */}
               {!closed && (
-                <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--hairline)] bg-[#fefffd] px-3.5 py-2.5">
-                  {mySavedResponse ? (
-                    <>
-                      <span className="truncate text-[13px] text-[#5e605c]">
-                        <strong className="font-medium text-[#17161b]">
-                          {mySavedResponse.name}
-                        </strong>{' '}
-                        {t('poll.answeredAs')}
-                      </span>
-                      <GlassButton
-                        type="button"
-                        tint="#17161b"
-                        style={{ color: '#fefffd' }}
-                        onClick={() => startEditingResponse(mySavedResponse)}
-                        className="shrink-0 text-[12px] font-medium"
-                      >
-                        <Pencil className="h-3 w-3" strokeWidth={1.75} />
-                        <span>{t('poll.tabEditAnswer')}</span>
-                      </GlassButton>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-[13px] text-[#5e605c]">
-                        {t('poll.notAnsweredYet')}
-                      </span>
-                      <GlassButton
-                        type="button"
-                        tint="#17161b"
-                        style={{ color: '#fefffd' }}
-                        onClick={() => onViewModeChange('answer')}
-                        className="shrink-0 text-[12px] font-medium"
-                      >
-                        <Pencil className="h-3 w-3" strokeWidth={1.75} />
-                        <span>{t('poll.answerNowBtn')}</span>
-                      </GlassButton>
-                    </>
+                <div className="space-y-2 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    {mySavedResponse ? (
+                      <>
+                        <span className="truncate text-[13px] text-[#5e605c]">
+                          <strong className="font-medium text-[#17161b]">
+                            {mySavedResponse.name}
+                          </strong>{' '}
+                          {t('poll.answeredAs')}
+                        </span>
+                        <GlassButton
+                          type="button"
+                          tint={primaryTint}
+                          style={{ color: primaryColor }}
+                          onClick={() => startEditingResponse(mySavedResponse)}
+                          className="shrink-0 text-[12px] font-medium"
+                        >
+                          <Pencil className="h-3 w-3" strokeWidth={1.75} />
+                          <span>{t('poll.tabEditAnswer')}</span>
+                        </GlassButton>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-[13px] text-[#5e605c]">
+                          {t('poll.notAnsweredYet')}
+                        </span>
+                        <GlassButton
+                          type="button"
+                          tint={primaryTint}
+                          style={{ color: primaryColor }}
+                          onClick={() => onViewModeChange('answer')}
+                          className="shrink-0 text-[12px] font-medium"
+                        >
+                          <Pencil className="h-3 w-3" strokeWidth={1.75} />
+                          <span>{t('poll.answerNowBtn')}</span>
+                        </GlassButton>
+                      </>
+                    )}
+                  </div>
+                  {personalEditUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyPlainText(personalEditUrl, t('poll.toastCopiedPersonalEdit'))
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-[#8a8d87] transition-colors hover:text-[#17161b]"
+                    >
+                      <KeyRound className="h-3 w-3" strokeWidth={1.75} />
+                      <span>{t('poll.copyPersonalEditLink')}</span>
+                    </button>
                   )}
+                </div>
+              )}
+
+              {/* Active Required Member Filter pill bar */}
+              {requiredMemberIds.size > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#ebedea] px-3 py-2 text-[12px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#17161b]">
+                    <Star className="h-3.5 w-3.5 fill-current" strokeWidth={2} />
+                    <span>
+                      {t('poll.requiredActive', { count: requiredMemberIds.size })}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRequiredMemberIds(new Set())}
+                    className="cursor-pointer text-[11.5px] text-[#5e605c] hover:text-[#17161b]"
+                  >
+                    {t('common.clear')}
+                  </button>
                 </div>
               )}
 
@@ -1148,12 +1824,16 @@ export function PollView({
                       : t('poll.topSlotsHeading')}
                   </h3>
                   <span className="text-[12px] text-[#8a8d87] tabular-nums">
-                    {t('poll.ofTotal', { count: event.responses.length })}
+                    {t('poll.ofTotal', { count: event.responseCount })}
                   </span>
                 </div>
 
                 {topBlocks.length === 0 ? (
-                  <p className="text-[13px] text-[#8a8d87]">{t('poll.noResponses')}</p>
+                  <p className="text-[13px] text-[#8a8d87]">
+                    {requiredMemberIds.size > 0
+                      ? t('poll.noRequiredMatches')
+                      : t('poll.noResponses')}
+                  </p>
                 ) : (
                   <div className="space-y-1.5">
                     {topBlocks.map((block) => {
@@ -1180,7 +1860,7 @@ export function PollView({
                               if (ym !== month) setMonth(ym);
                             }
                           }}
-                          className={`focus-ring flex w-full flex-col gap-1.5 rounded-2xl px-3.5 py-2.5 text-left transition-colors ${
+                          className={`focus-ring flex w-full cursor-pointer flex-col gap-1.5 rounded-2xl px-3.5 py-2.5 text-left transition-colors ${
                             isActive ? 'bg-[#ebedea]' : 'bg-transparent hover:bg-[#f1f3ef]'
                           }`}
                         >
@@ -1229,29 +1909,35 @@ export function PollView({
                       {activeDetail.label}
                     </h3>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <GlassButton
-                        type="button"
-                        tint={event.decidedSlot === activeDetail.slotKey ? '#17161b' : undefined}
-                        style={
-                          event.decidedSlot === activeDetail.slotKey
-                            ? { color: '#fefffd' }
-                            : undefined
-                        }
-                        onClick={() =>
-                          triggerOrganizerAction({
-                            type: 'decide',
-                            slotKey: activeDetail.slotKey,
-                          })
-                        }
-                        className="text-[11.5px] font-medium"
-                      >
-                        <Check className="h-3 w-3" strokeWidth={2} />
-                        <span>
-                          {event.decidedSlot === activeDetail.slotKey
-                            ? t('poll.decidedBtnActive')
-                            : t('poll.decideBtn')}
-                        </span>
-                      </GlassButton>
+                      {(isOrganizer || event.hasPasscode) && (
+                        <GlassButton
+                          type="button"
+                          tint={
+                            event.decidedSlot === activeDetail.slotKey
+                              ? primaryTint
+                              : undefined
+                          }
+                          style={
+                            event.decidedSlot === activeDetail.slotKey
+                              ? { color: primaryColor }
+                              : undefined
+                          }
+                          onClick={() =>
+                            triggerOrganizerAction({
+                              type: 'decide',
+                              slotKey: activeDetail.slotKey,
+                            })
+                          }
+                          className="text-[11.5px] font-medium"
+                        >
+                          <Check className="h-3 w-3" strokeWidth={2} />
+                          <span>
+                            {event.decidedSlot === activeDetail.slotKey
+                              ? t('poll.decidedBtnActive')
+                              : t('poll.decideBtn')}
+                          </span>
+                        </GlassButton>
+                      )}
                       <GlassButton
                         type="button"
                         title={t('poll.icsDownloadTitle')}
@@ -1317,7 +2003,7 @@ export function PollView({
                 </div>
               )}
 
-              {/* Respondents list with hover-to-morph + direct Edit button */}
+              {/* Respondents list with hover-to-morph, required-member star, and edit */}
               <div className="border-t border-[var(--hairline)] pt-5">
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
@@ -1336,11 +2022,15 @@ export function PollView({
                     {event.responses.map((resp) => {
                       const isPinned = pinnedMemberId === resp.id;
                       const isHovered = hoveredMemberId === resp.id;
-                      const isMine = myIdentityId === resp.id;
+                      const isMine = myIdentityId === resp.id || resp.isMine;
+                      const isRequired = requiredMemberIds.has(resp.id);
                       const respOk = Object.values(resp.marks).filter((m) => m === 'ok').length;
                       const respMaybe = Object.values(resp.marks).filter(
                         (m) => m === 'maybe',
                       ).length;
+                      const canEditThis =
+                        !closed &&
+                        (isMine || isOrganizer || event.resultsVisibility === 'public');
 
                       return (
                         <div
@@ -1362,6 +2052,24 @@ export function PollView({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                title={t('matrix.toggleRequiredTitle', { name: resp.name })}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleRequiredMember(resp.id);
+                                }}
+                                className={`flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                                  isRequired
+                                    ? 'text-[#17161b]'
+                                    : 'text-[#8a8d87]/50 hover:text-[#17161b]'
+                                }`}
+                              >
+                                <Star
+                                  className={`h-3 w-3 ${isRequired ? 'fill-current' : ''}`}
+                                  strokeWidth={2}
+                                />
+                              </button>
                               <span className="truncate text-[13.5px] font-medium text-[#17161b]">
                                 {resp.name}
                               </span>
@@ -1374,10 +2082,11 @@ export function PollView({
 
                             <div className="flex shrink-0 items-center gap-2">
                               <span className="text-[12px] text-[#5e605c] tabular-nums">
-                                ○ {respOk}
-                                {respMaybe > 0 ? ` · △ ${respMaybe}` : ''}
+                                {respOk === 0 && respMaybe === 0
+                                  ? t('poll.unavailableShort')
+                                  : `○ ${respOk}${respMaybe > 0 ? ` · △ ${respMaybe}` : ''}`}
                               </span>
-                              {!closed && (
+                              {canEditThis && (
                                 <button
                                   type="button"
                                   title={t('poll.editMemberTitle', { name: resp.name })}
@@ -1385,7 +2094,7 @@ export function PollView({
                                     e.stopPropagation();
                                     startEditingResponse(resp);
                                   }}
-                                  className="focus-ring rounded-full bg-[#fefffd] px-2 py-0.5 text-[11px] font-medium text-[#5e605c] ring-1 ring-[var(--hairline)] transition-colors hover:text-[#17161b]"
+                                  className="focus-ring cursor-pointer rounded-full bg-[#fefffd] px-2 py-0.5 text-[11px] font-medium text-[#5e605c] ring-1 ring-[var(--hairline)] transition-colors hover:text-[#17161b]"
                                 >
                                   {t('common.edit')}
                                 </button>
@@ -1393,7 +2102,7 @@ export function PollView({
                             </div>
                           </div>
                           {resp.comment && (
-                            <p className="mt-0.5 text-[12px] leading-snug text-[#8a8d87]">
+                            <p className="mt-0.5 pl-6 text-[12px] leading-snug text-[#8a8d87]">
                               {resp.comment}
                             </p>
                           )}
@@ -1407,6 +2116,18 @@ export function PollView({
           )}
         </aside>
       </div>
+
+      {/* QR Code & Share Dialog */}
+      <QrShareDialog
+        open={qrOpen}
+        title={event.title}
+        answerUrl={answerUrl}
+        resultsUrl={resultsUrl}
+        manageUrl={manageUrl}
+        inviteMessage={inviteMessage}
+        onClose={onCloseQr}
+        onToast={onToast}
+      />
     </main>
   );
 }
