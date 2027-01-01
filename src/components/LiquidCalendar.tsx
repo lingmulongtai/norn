@@ -7,12 +7,14 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   buildMonthGrid,
+  formatCalendarDayAria,
   formatDeadlineShortJa,
   formatMonthHeading,
+  getWeekdays,
   toIsoDate,
-  WEEKDAYS_JA,
   type CalendarCell,
 } from '../lib/dates';
+import { useI18n } from '../lib/i18n';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
 import type { Availability, SlotAggregate } from '../types';
 import {
@@ -84,6 +86,9 @@ export function LiquidCalendar({
   onSelectDeadline,
   onFinishPickingDeadline,
 }: LiquidCalendarProps) {
+  const { locale, t } = useI18n();
+  const weekdays = getWeekdays(locale);
+  const monthHeading = formatMonthHeading(month, locale);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [pointerNorm, setPointerNorm] = useState({ x: 0.5, y: 0.5, active: false });
@@ -364,19 +369,19 @@ export function LiquidCalendar({
         <div className="mb-4 flex items-center justify-between gap-2 sm:mb-5 sm:gap-3">
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="whitespace-nowrap text-[17px] font-semibold tracking-[-0.025em] text-[#17161b] tabular-nums sm:text-[22px]">
-              {formatMonthHeading(month)}
+              {monthHeading}
             </h2>
-            <GlassToolbar aria-label="月を切り替え">
+            <GlassToolbar aria-label={t('calendar.switchMonthAria')}>
               <GlassToolbarButton
                 type="button"
-                aria-label="前の月"
+                aria-label={t('calendar.prevMonthAria')}
                 onClick={() => handleMonthStep(-1)}
               >
                 <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
               </GlassToolbarButton>
               <GlassToolbarButton
                 type="button"
-                aria-label="次の月"
+                aria-label={t('calendar.nextMonthAria')}
                 onClick={() => handleMonthStep(1)}
               >
                 <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
@@ -390,7 +395,11 @@ export function LiquidCalendar({
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[#5e605c] tabular-nums sm:text-[13.5px]">
                   <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
                   <span>
-                    {deadline ? `締切 ${formatDeadlineShortJa(deadline)}` : '締切日を選択'}
+                    {deadline
+                      ? t('calendar.deadlineStatus', {
+                          deadline: formatDeadlineShortJa(deadline, locale),
+                        })
+                      : t('calendar.pickDeadlineStatus')}
                   </span>
                 </span>
                 {onFinishPickingDeadline && (
@@ -401,7 +410,7 @@ export function LiquidCalendar({
                     onClick={onFinishPickingDeadline}
                     className="text-[12.5px] font-medium"
                   >
-                    完了
+                    {t('common.done')}
                   </GlassButton>
                 )}
               </>
@@ -426,9 +435,9 @@ export function LiquidCalendar({
         </div>
 
         <div className="mb-1.5 grid grid-cols-7">
-          {WEEKDAYS_JA.map((day) => (
+          {weekdays.map((day, idx) => (
             <div
-              key={day}
+              key={`${idx}-${day}`}
               className="py-1.5 text-center text-[12px] font-medium text-[#757873] sm:text-[13px]"
             >
               {day}
@@ -439,7 +448,7 @@ export function LiquidCalendar({
         <div
           ref={gridRef}
           role="grid"
-          aria-label={formatMonthHeading(month)}
+          aria-label={monthHeading}
           onPointerMove={handleGridPointerMove}
           onPointerLeave={handleGridPointerLeave}
           onContextMenu={(e) => {
@@ -503,7 +512,7 @@ export function LiquidCalendar({
                 key={cell.iso}
                 type="button"
                 role="gridcell"
-                aria-label={`${cell.month}月${cell.day}日${isToday ? '（今日）' : ''}${isDeadline ? '（締切日）' : ''}`}
+                aria-label={`${formatCalendarDayAria(cell.month, cell.day, locale)}${isToday ? t('calendar.cellTodaySuffix') : ''}${isDeadline ? t('calendar.cellDeadlineSuffix') : ''}`}
                 aria-pressed={
                   pickingDeadline
                     ? isDeadline

@@ -30,14 +30,13 @@ import {
   parseIsoDate,
   toIsoDate,
 } from '../lib/dates';
-import {
-  DEFAULT_PERIODS,
-  PHOTO_PERIODS,
-  type Availability,
-  type PeriodOption,
-  type PollEvent,
-  type ScheduleGranularity,
-  type TimeConfig,
+import { getDefaultPeriods, getPhotoPeriods, useI18n } from '../lib/i18n';
+import type {
+  Availability,
+  PeriodOption,
+  PollEvent,
+  ScheduleGranularity,
+  TimeConfig,
 } from '../types';
 import { GlassTimePicker } from './GlassTimePicker';
 import { LiquidCalendar } from './LiquidCalendar';
@@ -107,21 +106,29 @@ export function CreateEventView({
   onDirtyChange,
   onToast,
 }: CreateEventViewProps) {
+  const { locale, t } = useI18n();
   const isEditMode = Boolean(editingEvent);
   const seed = editingEvent ?? initialTemplate;
   const initialDeadline = splitDeadline(editingEvent?.deadline);
   const granularityLocked = Boolean(editingEvent && editingEvent.responses.length > 0);
 
-  const [month, setMonth] = useState<string>(
-    () => seed?.defaultMonth ?? getCurrentMonthIso(),
-  );
-  const [title, setTitle] = useState(() =>
+  const [initialSeedTitle, setInitialSeedTitle] = useState(() =>
     editingEvent
       ? editingEvent.title
       : initialTemplate
-        ? `${initialTemplate.title}（コピー）`
+        ? `${initialTemplate.title}${t('create.copySuffix')}`
         : '',
   );
+  const [initialSeedPeriods, setInitialSeedPeriods] = useState<PeriodOption[]>(() =>
+    seed?.timeConfig.periods.length
+      ? seed.timeConfig.periods.map((p) => ({ ...p }))
+      : getDefaultPeriods(locale),
+  );
+
+  const [month, setMonth] = useState<string>(
+    () => seed?.defaultMonth ?? getCurrentMonthIso(),
+  );
+  const [title, setTitle] = useState(() => initialSeedTitle);
   const [description, setDescription] = useState(() => seed?.description ?? '');
   const [granularity, setGranularity] = useState<ScheduleGranularity>(
     () => seed?.granularity ?? 'date',
@@ -145,9 +152,7 @@ export function CreateEventView({
     () => seed?.timeConfig.stepMinutes ?? 60,
   );
   const [periods, setPeriods] = useState<PeriodOption[]>(() =>
-    seed?.timeConfig.periods.length
-      ? seed.timeConfig.periods.map((p) => ({ ...p }))
-      : DEFAULT_PERIODS.map((p) => ({ ...p })),
+    initialSeedPeriods.map((p) => ({ ...p })),
   );
 
   // Advanced options
@@ -182,29 +187,41 @@ export function CreateEventView({
   }, [pickingDeadline]);
 
   const advancedSummary = useMemo(() => {
-    const parts: string[] = [allowMaybe ? '△許可' : '△不可'];
-    if (deadlineValue) parts.push(`締切 ${formatDeadlineShortJa(deadlineValue)}`);
-    if (!isEditMode && passcode.trim()) parts.push('パスコード有');
+    const parts: string[] = [
+      allowMaybe ? t('create.summaryMaybeOn') : t('create.summaryMaybeOff'),
+    ];
+    if (deadlineValue) {
+      parts.push(
+        t('create.summaryDeadline', {
+          deadline: formatDeadlineShortJa(deadlineValue, locale),
+        }),
+      );
+    }
+    if (!isEditMode && passcode.trim()) parts.push(t('create.summaryPasscode'));
     return parts.join(' · ');
-  }, [allowMaybe, deadlineValue, passcode, isEditMode]);
+  }, [allowMaybe, deadlineValue, passcode, isEditMode, locale, t]);
 
   // Re-sync if editingEvent or copy template changes
   useEffect(() => {
     const nextSeed = editingEvent ?? initialTemplate;
     if (!nextSeed) return;
+    const nextTitle = editingEvent
+      ? editingEvent.title
+      : `${nextSeed.title}${t('create.copySuffix')}`;
+    const nextPeriods = nextSeed.timeConfig.periods.length
+      ? nextSeed.timeConfig.periods.map((p) => ({ ...p }))
+      : getDefaultPeriods(locale);
+    setInitialSeedTitle(nextTitle);
+    setInitialSeedPeriods(nextPeriods);
     setMonth(nextSeed.defaultMonth);
-    setTitle(editingEvent ? editingEvent.title : `${nextSeed.title}（コピー）`);
+    setTitle(nextTitle);
     setDescription(nextSeed.description);
     setGranularity(nextSeed.granularity);
     setCandidateMarks(marksFromDates(nextSeed.candidateDates));
     setStartMinute(nextSeed.timeConfig.startMinute);
     setEndMinute(nextSeed.timeConfig.endMinute);
     setStepMinutes(nextSeed.timeConfig.stepMinutes);
-    setPeriods(
-      nextSeed.timeConfig.periods.length
-        ? nextSeed.timeConfig.periods.map((p) => ({ ...p }))
-        : DEFAULT_PERIODS.map((p) => ({ ...p })),
-    );
+    setPeriods(nextPeriods.map((p) => ({ ...p })));
     setAllowMaybe(nextSeed.allowMaybe);
     if (editingEvent) {
       const dl = splitDeadline(editingEvent.deadline);
@@ -223,25 +240,14 @@ export function CreateEventView({
   const baselineSnapshot = useMemo(() => {
     const src = editingEvent ?? initialTemplate;
     const dl = splitDeadline(editingEvent?.deadline);
-    const basePeriods = src?.timeConfig.periods.length
-      ? src.timeConfig.periods.map((p) => ({
-          id: p.id,
-          label: p.label,
-          start: p.start ?? '',
-          end: p.end ?? '',
-        }))
-      : DEFAULT_PERIODS.map((p) => ({
-          id: p.id,
-          label: p.label,
-          start: p.start ?? '',
-          end: p.end ?? '',
-        }));
+    const basePeriods = initialSeedPeriods.map((p) => ({
+      id: p.id,
+      label: p.label,
+      start: p.start ?? '',
+      end: p.end ?? '',
+    }));
     return JSON.stringify({
-      title: editingEvent
-        ? editingEvent.title
-        : initialTemplate
-          ? `${initialTemplate.title}（コピー）`
-          : '',
+      title: initialSeedTitle,
       description: src?.description ?? '',
       granularity: src?.granularity ?? 'date',
       dates: src ? [...src.candidateDates].sort() : [],
@@ -253,7 +259,7 @@ export function CreateEventView({
       deadline: dl.date ? `${dl.date}T${dl.time}` : '',
       passcode: '',
     });
-  }, [editingEvent, initialTemplate]);
+  }, [editingEvent, initialTemplate, initialSeedTitle, initialSeedPeriods]);
 
   const currentSnapshot = useMemo(
     () =>
@@ -306,17 +312,17 @@ export function CreateEventView({
   const deadlinePresets = useMemo(() => {
     const todayIso = addDaysFromToday(0);
     const list: { label: string; iso: string }[] = [
-      { label: '3日後', iso: addDaysFromToday(3) },
-      { label: '1週間後', iso: addDaysFromToday(7) },
+      { label: t('create.deadlinePreset3d'), iso: addDaysFromToday(3) },
+      { label: t('create.deadlinePreset7d'), iso: addDaysFromToday(7) },
     ];
     if (selectedDates.length > 0) {
       const dayBefore = shiftIsoDate(selectedDates[0], -1);
       if (dayBefore >= todayIso && !list.some((p) => p.iso === dayBefore)) {
-        list.push({ label: '候補日の前日', iso: dayBefore });
+        list.push({ label: t('create.deadlinePresetBefore'), iso: dayBefore });
       }
     }
     return list;
-  }, [selectedDates]);
+  }, [selectedDates, t]);
 
   const togglePickingDeadline = () => {
     setPickingDeadline((prev) => {
@@ -352,8 +358,8 @@ export function CreateEventView({
 
   const slotCountPerDay = useMemo(() => {
     if (granularity === 'date') return 1;
-    return buildTimeRows(granularity, timeConfig).length;
-  }, [granularity, timeConfig]);
+    return buildTimeRows(granularity, timeConfig, locale).length;
+  }, [granularity, timeConfig, locale]);
 
   const startHourOptions = useMemo(() => HOUR_STRINGS.slice(0, 23), []);
   const endHourOptions = useMemo(
@@ -381,7 +387,12 @@ export function CreateEventView({
     if (periods.length >= 6) return;
     setPeriods((prev) => [
       ...prev,
-      { id: `p-${Date.now().toString(36).slice(-4)}`, label: '追加枠', start: '19:00', end: '22:00' },
+      {
+        id: `p-${Date.now().toString(36).slice(-4)}`,
+        label: t('create.periodAddedLabel'),
+        start: '19:00',
+        end: '22:00',
+      },
     ]);
   };
 
@@ -399,11 +410,11 @@ export function CreateEventView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      onToast('イベント名を入力してください');
+      onToast(t('create.toastNeedTitle'));
       return;
     }
     if (granularity !== 'date' && selectedDates.length === 0) {
-      onToast('時間指定モードでは候補日を1日以上選んでください');
+      onToast(t('create.toastNeedDates'));
       setLeftTab('dates');
       return;
     }
@@ -422,7 +433,7 @@ export function CreateEventView({
           passcode: passcode.trim() || undefined,
           creatorToken,
         });
-        onToast('アンケート内容を更新しました（回答は保持されています）');
+        onToast(t('create.toastUpdated'));
         onUpdated?.(result.event);
       } else {
         const { event, creatorToken: newToken } = await createEventApi({
@@ -437,7 +448,7 @@ export function CreateEventView({
           passcode: passcode.trim() || undefined,
         });
         onClearTemplate?.();
-        onToast('アンケートを作成しました');
+        onToast(t('create.toastCreated'));
         onCreated?.(event, newToken);
       }
     } catch (err) {
@@ -445,8 +456,8 @@ export function CreateEventView({
         err instanceof Error
           ? err.message
           : editingEvent
-            ? '更新に失敗しました'
-            : '作成に失敗しました',
+            ? t('create.toastUpdateFailed')
+            : t('create.toastCreateFailed'),
       );
     } finally {
       setSubmitting(false);
@@ -462,22 +473,22 @@ export function CreateEventView({
             {pickingDeadline ? (
               <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
                 <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
-                <span>締切日をタップして指定（候補日はそのまま保持されます）</span>
+                <span>{t('create.pickingDeadlineHint')}</span>
               </span>
             ) : granularity === 'date' ? (
               <span className="text-[13px] font-medium text-[#5e605c]">
-                候補日をなぞって選択（未選択なら全日自由）
+                {t('create.dateModeHint')}
               </span>
             ) : (
               <GlassSegmented
                 glass
                 kind="tabs"
-                aria-label="作成ステップ"
+                aria-label={t('create.stepAria')}
                 value={leftTab}
                 onValueChange={(v) => setLeftTab(v as 'dates' | 'preview')}
               >
-                <GlassSegmentedItem value="dates">1. 候補日を選ぶ</GlassSegmentedItem>
-                <GlassSegmentedItem value="preview">2. 時間枠プレビュー</GlassSegmentedItem>
+                <GlassSegmentedItem value="dates">{t('create.stepDates')}</GlassSegmentedItem>
+                <GlassSegmentedItem value="preview">{t('create.stepPreview')}</GlassSegmentedItem>
               </GlassSegmented>
             )}
 
@@ -488,14 +499,14 @@ export function CreateEventView({
                   onClick={() => applyPreset(getMonthWeekends(month))}
                   className="text-[12px] font-medium"
                 >
-                  この月の土日
+                  {t('create.presetWeekends')}
                 </GlassButton>
                 <GlassButton
                   type="button"
                   onClick={() => applyPreset(getMonthDates(month))}
                   className="text-[12px] font-medium"
                 >
-                  この月すべて
+                  {t('create.presetAllMonth')}
                 </GlassButton>
               </GlassGroup>
             )}
@@ -515,11 +526,11 @@ export function CreateEventView({
               statusText={
                 selectedDates.length === 0
                   ? granularity === 'date'
-                    ? '全日対象'
-                    : '未選択'
-                  : `${selectedDates.length}日を候補`
+                    ? t('create.statusAllDays')
+                    : t('create.statusUnselected')
+                  : t('create.statusSelectedDays', { count: selectedDates.length })
               }
-              actionLabel="クリア"
+              actionLabel={t('common.clear')}
               actionDisabled={selectedDates.length === 0}
               onAction={() => setCandidateMarks({})}
             />
@@ -533,8 +544,8 @@ export function CreateEventView({
               brush="ok"
               allowMaybe={allowMaybe}
               onChangeMarks={setPreviewMarks}
-              statusText="試し塗りプレビュー"
-              actionLabel="クリア"
+              statusText={t('create.previewStatus')}
+              actionLabel={t('common.clear')}
               actionDisabled={Object.keys(previewMarks).length === 0}
               onAction={() => setPreviewMarks({})}
             />
@@ -545,15 +556,18 @@ export function CreateEventView({
             <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87]">
               <span>
                 {pickingDeadline
-                  ? '日付をタップして締切日を指定 · 同じ日を再タップで解除 · Escで終了'
+                  ? t('create.captionDeadline')
                   : leftTab === 'preview'
-                    ? '回答者に見せる時間枠をそのままなぞって試せます'
-                    : 'ドラッグで連続選択 · 月を切り替えて複数月の候補日も追加可能'}
+                    ? t('create.captionPreview')
+                    : t('create.captionDates')}
               </span>
               {selectedDates.length > 0 && granularity !== 'date' && (
                 <span className="tabular-nums text-[#5e605c]">
-                  {selectedDates.length}日 × {slotCountPerDay}枠 ={' '}
-                  {selectedDates.length * slotCountPerDay}枠
+                  {t('create.slotSummary', {
+                    days: selectedDates.length,
+                    perDay: slotCountPerDay,
+                    total: selectedDates.length * slotCountPerDay,
+                  })}
                 </span>
               )}
             </div>
@@ -567,7 +581,7 @@ export function CreateEventView({
                     onClick={() => removeCandidateDate(iso)}
                     className="focus-ring inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#ebedea] px-2.5 py-1 text-[12px] text-[#17161b] tabular-nums transition-colors hover:bg-[#e1e4df]"
                   >
-                    <span>{formatDateShortJa(iso)}</span>
+                    <span>{formatDateShortJa(iso, locale)}</span>
                     <X className="h-3 w-3 text-[#8a8d87]" strokeWidth={1.75} />
                   </button>
                 ))}
@@ -580,23 +594,23 @@ export function CreateEventView({
         <aside className="w-full shrink-0 lg:w-[376px] lg:pt-0.5">
           <div className="border-b border-[var(--hairline)] pb-4">
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#17161b]">
-              {isEditMode ? '日程調整を編集' : '新しい日程調整を作る'}
+              {isEditMode ? t('create.headingEdit') : t('create.headingCreate')}
             </h1>
             <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#5e605c]">
-              {isEditMode
-                ? 'タイトル・メモ・候補日・時間枠・締切日時をあとから変更できます。'
-                : 'なぞって選ぶ、登録不要の日程調整。日単位でも時間帯・時間刻みでもすぐ発行できます。'}
+              {isEditMode ? t('create.descEdit') : t('create.descCreate')}
             </p>
             {isEditMode && editingEvent && (
               <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#ebedea] px-2.5 py-1 text-[11.5px] text-[#5e605c] tabular-nums">
                 <span>
-                  既存の回答（{editingEvent.responses.length}人分）はそのまま保持されます
+                  {t('create.editPreserveNotice', {
+                    count: editingEvent.responses.length,
+                  })}
                 </span>
               </div>
             )}
             {!isEditMode && initialTemplate && (
               <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#ebedea] px-2.5 py-1 text-[11.5px] text-[#5e605c]">
-                <span>「{initialTemplate.title}」の設定をコピー中</span>
+                <span>{t('create.copyNotice', { title: initialTemplate.title })}</span>
               </div>
             )}
           </div>
@@ -608,7 +622,7 @@ export function CreateEventView({
                 htmlFor="new-title"
                 className="mb-1.5 block text-[13px] font-medium text-[#17161b]"
               >
-                イベント名
+                {t('create.titleLabel')}
               </label>
               <input
                 id="new-title"
@@ -616,7 +630,7 @@ export function CreateEventView({
                 maxLength={80}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="例：春の撮影会 / 展示打ち合わせ"
+                placeholder={t('create.titlePlaceholder')}
                 className="apple-input w-full px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87]"
               />
             </div>
@@ -624,23 +638,33 @@ export function CreateEventView({
             {/* Granularity mode selector — native @glass-hq/liquid-glass */}
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-[13px] font-medium text-[#17161b]">回答の粒度</span>
+                <span className="text-[13px] font-medium text-[#17161b]">
+                  {t('create.granularityLabel')}
+                </span>
                 {granularityLocked && (
-                  <span className="text-[11px] text-[#8a8d87]">回答保護のため固定</span>
+                  <span className="text-[11px] text-[#8a8d87]">
+                    {t('create.granularityLocked')}
+                  </span>
                 )}
               </div>
               <div className={granularityLocked ? 'pointer-events-none opacity-55' : ''}>
                 <GlassSegmented
-                  aria-label="回答の粒度"
+                  aria-label={t('create.granularityLabel')}
                   value={granularity}
                   onValueChange={(v) => {
                     if (!granularityLocked) handleGranularityChange(v as ScheduleGranularity);
                   }}
                   className="w-full"
                 >
-                  <GlassSegmentedItem value="date">日単位</GlassSegmentedItem>
-                  <GlassSegmentedItem value="period">時間帯</GlassSegmentedItem>
-                  <GlassSegmentedItem value="time">時間刻み</GlassSegmentedItem>
+                  <GlassSegmentedItem value="date">
+                    {t('common.granularity.date')}
+                  </GlassSegmentedItem>
+                  <GlassSegmentedItem value="period">
+                    {t('common.granularity.period')}
+                  </GlassSegmentedItem>
+                  <GlassSegmentedItem value="time">
+                    {t('common.granularity.time')}
+                  </GlassSegmentedItem>
                 </GlassSegmented>
               </div>
             </div>
@@ -649,9 +673,11 @@ export function CreateEventView({
             {granularity === 'time' && (
               <div className="apple-group-card divide-y divide-black/[0.06]">
                 <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="text-[13px] font-medium text-[#17161b]">開始時刻</span>
+                  <span className="text-[13px] font-medium text-[#17161b]">
+                    {t('create.startTime')}
+                  </span>
                   <GlassTimePicker
-                    ariaLabel="開始時刻"
+                    ariaLabel={t('create.startTime')}
                     value={minutesToHHMM(startMinute)}
                     options={startHourOptions}
                     onChange={(hhmm) => {
@@ -665,9 +691,11 @@ export function CreateEventView({
                 </div>
 
                 <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="text-[13px] font-medium text-[#17161b]">終了時刻</span>
+                  <span className="text-[13px] font-medium text-[#17161b]">
+                    {t('create.endTime')}
+                  </span>
                   <GlassTimePicker
-                    ariaLabel="終了時刻"
+                    ariaLabel={t('create.endTime')}
                     value={minutesToHHMM(endMinute)}
                     options={endHourOptions}
                     onChange={(hhmm) => setEndMinute(hhmmToMinutes(hhmm))}
@@ -675,15 +703,17 @@ export function CreateEventView({
                 </div>
 
                 <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="text-[13px] font-medium text-[#17161b]">時間の刻み</span>
+                  <span className="text-[13px] font-medium text-[#17161b]">
+                    {t('create.stepLabel')}
+                  </span>
                   <GlassSegmented
-                    aria-label="時間の刻み"
+                    aria-label={t('create.stepLabel')}
                     value={String(stepMinutes)}
                     onValueChange={(v) => setStepMinutes(Number(v) as 30 | 60 | 120)}
                   >
-                    <GlassSegmentedItem value="30">30分</GlassSegmentedItem>
-                    <GlassSegmentedItem value="60">1時間</GlassSegmentedItem>
-                    <GlassSegmentedItem value="120">2時間</GlassSegmentedItem>
+                    <GlassSegmentedItem value="30">{t('create.step30')}</GlassSegmentedItem>
+                    <GlassSegmentedItem value="60">{t('create.step60')}</GlassSegmentedItem>
+                    <GlassSegmentedItem value="120">{t('create.step120')}</GlassSegmentedItem>
                   </GlassSegmented>
                 </div>
               </div>
@@ -694,7 +724,7 @@ export function CreateEventView({
               <div className="apple-group-card">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2.5">
                   <span className="text-[12.5px] font-medium text-[#5e605c]">
-                    時間帯の枠
+                    {t('create.periodsLabel')}
                   </span>
                   <GlassGroup spacing={4} className="inline-flex items-center gap-1.5">
                     <GlassButton
@@ -705,10 +735,10 @@ export function CreateEventView({
                           '--lg-button-padding': '10px',
                         } as React.CSSProperties
                       }
-                      onClick={() => setPeriods(DEFAULT_PERIODS.map((p) => ({ ...p })))}
+                      onClick={() => setPeriods(getDefaultPeriods(locale))}
                       className="text-[11.5px] font-medium"
                     >
-                      午前/午後/夜
+                      {t('create.presetPeriodStandard')}
                     </GlassButton>
                     <GlassButton
                       type="button"
@@ -718,10 +748,10 @@ export function CreateEventView({
                           '--lg-button-padding': '10px',
                         } as React.CSSProperties
                       }
-                      onClick={() => setPeriods(PHOTO_PERIODS.map((p) => ({ ...p })))}
+                      onClick={() => setPeriods(getPhotoPeriods(locale))}
                       className="text-[11.5px] font-medium"
                     >
-                      早朝/日中/夕景
+                      {t('create.presetPeriodPhoto')}
                     </GlassButton>
                   </GlassGroup>
                 </div>
@@ -737,8 +767,8 @@ export function CreateEventView({
                         value={p.label}
                         maxLength={16}
                         onChange={(e) => updatePeriod(idx, { label: e.target.value })}
-                        placeholder="枠名"
-                        aria-label={`時間帯${idx + 1}の名前`}
+                        placeholder={t('create.periodPlaceholder')}
+                        aria-label={t('create.periodNameAria', { index: idx + 1 })}
                         className="min-w-0 flex-1 rounded-[10px] bg-transparent px-2 py-1 text-[13.5px] font-medium text-[#17161b] placeholder:text-[#8a8d87] transition-colors hover:bg-black/[0.03] focus:bg-black/[0.045] focus:outline-none"
                       />
 
@@ -746,7 +776,9 @@ export function CreateEventView({
                         <GlassTimePicker
                           compact
                           align="end"
-                          ariaLabel={`${p.label || '時間帯'}の開始時刻`}
+                          ariaLabel={t('create.periodStartAria', {
+                            label: p.label || t('create.periodDefaultName'),
+                          })}
                           value={p.start ?? '09:00'}
                           options={HALF_HOUR_STRINGS.slice(0, 48)}
                           onChange={(nextStart) => updatePeriod(idx, { start: nextStart })}
@@ -755,7 +787,9 @@ export function CreateEventView({
                         <GlassTimePicker
                           compact
                           align="end"
-                          ariaLabel={`${p.label || '時間帯'}の終了時刻`}
+                          ariaLabel={t('create.periodEndAria', {
+                            label: p.label || t('create.periodDefaultName'),
+                          })}
                           value={p.end ?? '12:00'}
                           options={HALF_HOUR_STRINGS.slice(1)}
                           onChange={(nextEnd) => updatePeriod(idx, { end: nextEnd })}
@@ -765,7 +799,9 @@ export function CreateEventView({
                       {periods.length > 2 && (
                         <button
                           type="button"
-                          aria-label={`${p.label || '時間帯'}を削除`}
+                          aria-label={t('create.periodRemoveAria', {
+                            label: p.label || t('create.periodDefaultName'),
+                          })}
                           onClick={() => removePeriod(idx)}
                           className="ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black/[0.045] text-[#8a8d87] transition-colors hover:bg-[#ff383c]/12 hover:text-[#ff383c]"
                         >
@@ -790,7 +826,7 @@ export function CreateEventView({
                       className="text-[12px] font-medium"
                     >
                       <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-                      <span>時間帯を追加</span>
+                      <span>{t('create.addPeriod')}</span>
                     </GlassButton>
                   </div>
                 )}
@@ -803,8 +839,10 @@ export function CreateEventView({
                 htmlFor="new-desc"
                 className="mb-1.5 block text-[13px] font-medium text-[#17161b]"
               >
-                メモ・集合目安
-                <span className="ml-1.5 text-[12px] font-normal text-[#8a8d87]">任意</span>
+                {t('create.memoLabel')}
+                <span className="ml-1.5 text-[12px] font-normal text-[#8a8d87]">
+                  {t('common.optional')}
+                </span>
               </label>
               <textarea
                 id="new-desc"
@@ -812,7 +850,7 @@ export function CreateEventView({
                 maxLength={400}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="場所や持ち物、所要時間など"
+                placeholder={t('create.memoPlaceholder')}
                 className="apple-input w-full resize-none px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87]"
               />
             </div>
@@ -834,7 +872,7 @@ export function CreateEventView({
                   />
                   <div className="min-w-0">
                     <div className="text-[13.5px] font-medium text-[#17161b]">
-                      詳細オプション
+                      {t('create.advancedTitle')}
                     </div>
                     <div className="mt-0.5 truncate text-[11.5px] text-[#8a8d87] tabular-nums">
                       {advancedSummary}
@@ -872,16 +910,16 @@ export function CreateEventView({
                     >
                       <div>
                         <div className="text-[13.5px] font-medium text-[#17161b]">
-                          「△ 調整可」を許可
+                          {t('create.allowMaybeTitle')}
                         </div>
                         <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
-                          迷っている日程も回答できるようにする
+                          {t('create.allowMaybeDesc')}
                         </div>
                       </div>
                       <GlassSwitch
                         checked={allowMaybe}
                         onCheckedChange={setAllowMaybe}
-                        aria-label="調整可の回答を許可する"
+                        aria-label={t('create.allowMaybeAria')}
                       />
                     </div>
 
@@ -896,7 +934,7 @@ export function CreateEventView({
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-[13.5px] font-medium text-[#17161b]">
-                            回答締切日時
+                            {t('create.deadlineTitle')}
                           </div>
                           <div
                             className={`mt-0.5 text-[11.5px] tabular-nums ${
@@ -908,10 +946,12 @@ export function CreateEventView({
                             }`}
                           >
                             {pickingDeadline
-                              ? 'カレンダーで日付をタップ'
+                              ? t('create.deadlinePicking')
                               : deadlineValue
-                                ? `${formatDeadlineJa(deadlineValue)} まで`
-                                : '未設定（いつでも回答可）'}
+                                ? t('create.deadlineUntil', {
+                                    deadline: formatDeadlineJa(deadlineValue, locale),
+                                  })
+                                : t('create.deadlineUnset')}
                           </div>
                         </div>
 
@@ -919,7 +959,7 @@ export function CreateEventView({
                           {deadlineDate && (
                             <button
                               type="button"
-                              aria-label="締切日を解除"
+                              aria-label={t('create.deadlineClearAria')}
                               onClick={() => setDeadlineDate('')}
                               className="flex h-7 w-7 items-center justify-center rounded-full bg-black/[0.045] text-[#8a8d87] transition-colors hover:bg-black/[0.09] hover:text-[#17161b]"
                             >
@@ -929,7 +969,7 @@ export function CreateEventView({
                           <GlassButton
                             type="button"
                             aria-pressed={pickingDeadline}
-                            aria-label="カレンダーで回答締切日を選ぶ"
+                            aria-label={t('create.deadlinePickAria')}
                             tint={pickingDeadline ? '#17161b' : undefined}
                             style={
                               {
@@ -944,19 +984,19 @@ export function CreateEventView({
                             {pickingDeadline ? (
                               <>
                                 <span className="h-1.5 w-1.5 rounded-full bg-[#e0524a]" />
-                                <span>選択完了</span>
+                                <span>{t('create.deadlineDoneBtn')}</span>
                               </>
                             ) : deadlineDate ? (
                               <>
                                 <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
                                 <span className="tabular-nums">
-                                  {formatDateShortJa(deadlineDate)}
+                                  {formatDateShortJa(deadlineDate, locale)}
                                 </span>
                               </>
                             ) : (
                               <>
                                 <CalendarIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                <span>カレンダーで選ぶ</span>
+                                <span>{t('create.deadlinePickBtn')}</span>
                               </>
                             )}
                           </GlassButton>
@@ -967,12 +1007,12 @@ export function CreateEventView({
                       {deadlineDate && (
                         <div className="mt-2.5 flex items-center justify-between gap-3 rounded-[12px] bg-[#f4f5f2] px-3 py-1.5">
                           <span className="text-[12px] font-medium text-[#5e605c]">
-                            締切時刻
+                            {t('create.deadlineTimeLabel')}
                           </span>
                           <GlassTimePicker
                             compact
                             align="end"
-                            ariaLabel="回答締切時刻"
+                            ariaLabel={t('create.deadlineTimeAria')}
                             value={deadlineTime}
                             options={DEADLINE_TIME_STRINGS}
                             onChange={setDeadlineTime}
@@ -1022,14 +1062,14 @@ export function CreateEventView({
                         <label htmlFor="new-passcode" className="block">
                           <div className="flex items-center gap-1.5">
                             <span className="text-[13.5px] font-medium text-[#17161b]">
-                              幹事パスコード
+                              {t('create.passcodeTitle')}
                             </span>
                             <span className="text-[11.5px] font-normal text-[#8a8d87]">
-                              任意
+                              {t('common.optional')}
                             </span>
                           </div>
                           <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
-                            締切や日程決定・編集を幹事だけに制限
+                            {t('create.passcodeDesc')}
                           </div>
                         </label>
                         <div className="mt-2.5 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2 transition-all focus-within:bg-[#fefffd] focus-within:shadow-[0_0_0_2px_rgba(23,22,27,0.12),inset_0_0_0_1px_rgba(23,22,27,0.22)]">
@@ -1043,14 +1083,16 @@ export function CreateEventView({
                             maxLength={32}
                             value={passcode}
                             onChange={(e) => setPasscode(e.target.value)}
-                            placeholder="未設定なら誰でも決定・締切可能"
+                            placeholder={t('create.passcodePlaceholder')}
                             className="min-w-0 flex-1 bg-transparent text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
                           />
                           {passcode.length > 0 && (
                             <button
                               type="button"
                               aria-label={
-                                showPasscode ? 'パスコードを隠す' : 'パスコードを表示'
+                                showPasscode
+                                  ? t('create.passcodeHideAria')
+                                  : t('create.passcodeShowAria')
                               }
                               onClick={() => setShowPasscode((v) => !v)}
                               className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#8a8d87] transition-colors hover:bg-black/[0.06] hover:text-[#17161b]"
@@ -1074,10 +1116,10 @@ export function CreateEventView({
               <div className="apple-group-card px-4 py-3">
                 <label htmlFor="edit-passcode" className="block">
                   <div className="text-[13px] font-medium text-[#17161b]">
-                    幹事パスコード（確認）
+                    {t('create.editPasscodeTitle')}
                   </div>
                   <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
-                    設定を保存するには作成時のパスコードが必要です
+                    {t('create.editPasscodeDesc')}
                   </div>
                 </label>
                 <div className="mt-2 flex items-center gap-2 rounded-[12px] bg-[#f4f5f2] px-3 py-2 focus-within:bg-[#fefffd] focus-within:shadow-[0_0_0_2px_rgba(23,22,27,0.12),inset_0_0_0_1px_rgba(23,22,27,0.22)]">
@@ -1088,7 +1130,7 @@ export function CreateEventView({
                     maxLength={32}
                     value={passcode}
                     onChange={(e) => setPasscode(e.target.value)}
-                    placeholder="パスコードを入力"
+                    placeholder={t('create.editPasscodePlaceholder')}
                     className="min-w-0 flex-1 bg-transparent text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
                   />
                 </div>
@@ -1103,7 +1145,7 @@ export function CreateEventView({
                   onClick={onCancelEdit}
                   className="shrink-0 text-[13.5px] font-medium"
                 >
-                  キャンセル
+                  {t('common.cancel')}
                 </GlassButton>
               )}
               <GlassButton
@@ -1125,16 +1167,16 @@ export function CreateEventView({
               >
                 {submitting
                   ? isEditMode
-                    ? '保存中...'
-                    : '作成中...'
+                    ? t('create.submitSaving')
+                    : t('create.submitCreating')
                   : isEditMode
-                    ? '変更を保存する'
-                    : 'アンケートを作成する'}
+                    ? t('create.submitSave')
+                    : t('create.submitCreate')}
               </GlassButton>
             </div>
             {granularity !== 'date' && selectedDates.length === 0 && (
               <p className="mt-1.5 text-center text-[12px] text-[#8a8d87]">
-                左のカレンダーで候補日を1日以上選んでください
+                {t('create.needCandidateHint')}
               </p>
             )}
           </form>

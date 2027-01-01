@@ -17,6 +17,7 @@ import {
   type UnsavedContext,
 } from './components/UnsavedChangesDialog';
 import { deleteEventApi, fetchEvent, fetchEventsByIds } from './lib/api';
+import { useI18n } from './lib/i18n';
 import {
   getTrackedEvent,
   getVisibleTrackedEvents,
@@ -82,6 +83,7 @@ function routeToUrl(next: RouteState): string {
 }
 
 export function App() {
+  const { t } = useI18n();
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
   const [myItems, setMyItems] = useState<MyEventItem[]>([]);
   const [listLoading, setListLoading] = useState(true);
@@ -243,31 +245,14 @@ export function App() {
     let cancelled = false;
 
     const load = async () => {
-      if (route.kind === 'home') {
-        document.title = 'norn — スケジューリング・日程調整アプリ';
+      if (route.kind === 'home' || route.kind === 'new') {
         setLoading(false);
         setError(null);
         await refreshMyEvents();
         return;
       }
 
-      if (route.kind === 'new') {
-        document.title = '新規作成 — norn スケジューリングアプリ';
-        setLoading(false);
-        setError(null);
-        await refreshMyEvents();
-        return;
-      }
-
-      if (route.kind === 'privacy') {
-        document.title = 'プライバシーポリシー — norn';
-        setLoading(false);
-        setError(null);
-        return;
-      }
-
-      if (route.kind === 'terms') {
-        document.title = '利用規約 — norn';
+      if (route.kind === 'privacy' || route.kind === 'terms') {
         setLoading(false);
         setError(null);
         return;
@@ -281,20 +266,12 @@ export function App() {
           // Record this invited/visited event in this browser's private My Events list
           trackVisitedEvent(ev.id);
           setCurrentEvent(ev);
-          if (route.kind === 'edit') {
-            document.title = `${ev.title}（編集） — norn 日程調整`;
-          } else {
-            document.title =
-              route.view === 'results'
-                ? `${ev.title}（結果） — norn 日程調整`
-                : `${ev.title} — norn 日程調整`;
-          }
           void refreshMyEvents();
         }
       } catch (err) {
         if (!cancelled) {
           setCurrentEvent(null);
-          setError(err instanceof Error ? err.message : 'イベントを読み込めませんでした');
+          setError(err instanceof Error ? err.message : t('app.loadError'));
           void refreshMyEvents();
         }
       } finally {
@@ -310,16 +287,27 @@ export function App() {
     route.kind,
     route.kind === 'poll' || route.kind === 'edit' ? route.id : '',
     refreshMyEvents,
+    t,
   ]);
 
   useEffect(() => {
-    if (route.kind === 'poll' && currentEvent) {
+    if (route.kind === 'home') {
+      document.title = t('title.home');
+    } else if (route.kind === 'new') {
+      document.title = t('title.new');
+    } else if (route.kind === 'privacy') {
+      document.title = t('title.privacy');
+    } else if (route.kind === 'terms') {
+      document.title = t('title.terms');
+    } else if (route.kind === 'edit' && currentEvent) {
+      document.title = t('title.pollEdit', { title: currentEvent.title });
+    } else if (route.kind === 'poll' && currentEvent) {
       document.title =
         route.view === 'results'
-          ? `${currentEvent.title}（結果） — norn 日程調整`
-          : `${currentEvent.title} — norn 日程調整`;
+          ? t('title.pollResults', { title: currentEvent.title })
+          : t('title.poll', { title: currentEvent.title });
     }
-  }, [route, currentEvent]);
+  }, [route, currentEvent, t]);
 
   const handleCopyUrl = async (kind: 'answer' | 'results') => {
     if (route.kind !== 'poll') return;
@@ -332,12 +320,12 @@ export function App() {
       setCopiedKind(kind);
       showToast(
         kind === 'results'
-          ? '結果閲覧用URLをコピーしました'
-          : '回答用URLをコピーしました',
+          ? t('app.toast.copiedResultsUrl')
+          : t('app.toast.copiedAnswerUrl'),
       );
       window.setTimeout(() => setCopiedKind(null), 1800);
     } catch {
-      showToast('URLのコピーに失敗しました');
+      showToast(t('app.toast.copyFailed'));
     }
   };
 
@@ -345,9 +333,9 @@ export function App() {
     const shareUrl = `${window.location.origin}/e/${id}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showToast('招待URLをコピーしました');
+      showToast(t('app.toast.copiedInviteUrl'));
     } catch {
-      showToast('URLのコピーに失敗しました');
+      showToast(t('app.toast.copyFailed'));
     }
   };
 
@@ -356,16 +344,16 @@ export function App() {
       const ev = await fetchEvent(id);
       setCopyTemplate(ev);
       navigate({ kind: 'new' });
-      showToast(`「${ev.title}」の設定をコピーしました`);
+      showToast(t('app.toast.copiedTemplate', { title: ev.title }));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'コピーに失敗しました');
+      showToast(err instanceof Error ? err.message : t('app.toast.copyTemplateFailed'));
     }
   };
 
   const handleHideEvent = (id: string) => {
     hideTrackedEvent(id);
     setMyItems((prev) => prev.filter((item) => item.summary.id !== id));
-    showToast('マイイベントから非表示にしました');
+    showToast(t('app.toast.hidden'));
   };
 
   const handleDeleteEvent = async (id: string, creatorToken?: string) => {
@@ -373,9 +361,9 @@ export function App() {
       await deleteEventApi(id, { creatorToken });
       removeTrackedEvent(id);
       setMyItems((prev) => prev.filter((item) => item.summary.id !== id));
-      showToast('イベントを削除しました');
+      showToast(t('app.toast.deleted'));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '削除に失敗しました');
+      showToast(err instanceof Error ? err.message : t('app.toast.deleteFailed'));
     }
   };
 
@@ -455,19 +443,19 @@ export function App() {
             />
           ) : loading && !currentEvent ? (
             <div className="mx-auto flex max-w-[1060px] items-center justify-center px-5 py-24 text-[14px] text-[#8a8d87]">
-              読み込み中...
+              {t('common.loading')}
             </div>
           ) : error || !currentEvent ? (
             <div className="mx-auto flex max-w-[520px] flex-col items-center gap-4 px-5 py-24 text-center">
               <p className="text-[15px] text-[#5e605c]">
-                {error ?? '指定された日程調整が見つかりませんでした'}
+                {error ?? t('app.notFound')}
               </p>
               <GlassButton
                 tint="#17161b"
                 style={{ color: '#fefffd' }}
                 onClick={() => navigate({ kind: 'new' })}
               >
-                新しく日程調整を作る
+                {t('app.createNewBtn')}
               </GlassButton>
             </div>
           ) : route.kind === 'edit' ? (
@@ -516,7 +504,7 @@ export function App() {
               norn
             </span>
             <span aria-hidden="true">·</span>
-            <span>スケジューリング・日程調整アプリ</span>
+            <span>{t('brand.subtitleFull')}</span>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <a
@@ -528,7 +516,7 @@ export function App() {
               }}
               className="cursor-pointer transition-colors hover:text-[#17161b]"
             >
-              プライバシーポリシー
+              {t('footer.privacy')}
             </a>
             <span aria-hidden="true">·</span>
             <a
@@ -540,7 +528,7 @@ export function App() {
               }}
               className="cursor-pointer transition-colors hover:text-[#17161b]"
             >
-              利用規約
+              {t('footer.terms')}
             </a>
             <span aria-hidden="true">·</span>
             <a

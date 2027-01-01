@@ -41,6 +41,7 @@ import {
   computeAutoFillFreeMarks,
   formatExternalEventTime,
 } from '../lib/calendarSync';
+import { useI18n } from '../lib/i18n';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
 import {
   clearSavedIdentity,
@@ -100,6 +101,7 @@ export function PollView({
   onCopyUrl,
   onToast,
 }: PollViewProps) {
+  const { locale, t } = useI18n();
   const [month, setMonth] = useState<string>(event.defaultMonth);
   const [brush, setBrush] = useState<Availability>('ok');
 
@@ -164,7 +166,7 @@ export function PollView({
       setDraftMarks({});
     }
 
-    const top = getTopCandidateBlocks(event, 1)[0];
+    const top = getTopCandidateBlocks(event, 1, locale)[0];
     setInspectedBlockId(event.decidedSlot ?? top?.id ?? null);
   }, [event.id]);
 
@@ -174,7 +176,7 @@ export function PollView({
   );
 
   const aggregates = useMemo(() => computeSlotAggregates(event), [event]);
-  const topBlocks = useMemo(() => getTopCandidateBlocks(event, 5), [event]);
+  const topBlocks = useMemo(() => getTopCandidateBlocks(event, 5, locale), [event, locale]);
   const decidedSlotKeys = useMemo(
     () => expandDecidedSlotKeys(event, event.decidedSlot),
     [event],
@@ -191,8 +193,8 @@ export function PollView({
   );
 
   const mergedBusyLayout = useMemo(
-    () => buildMergedBusyLayout(event, importedEvents, busyMap, treatAllDayAsBusy),
-    [event, importedEvents, busyMap, treatAllDayAsBusy],
+    () => buildMergedBusyLayout(event, importedEvents, busyMap, treatAllDayAsBusy, locale),
+    [event, importedEvents, busyMap, treatAllDayAsBusy, locale],
   );
 
   const hoveredBusyEvents = hoveredBusyKey ? busyMap.get(hoveredBusyKey) ?? null : null;
@@ -250,7 +252,8 @@ export function PollView({
     return { okCount: ok, maybeCount: maybe, totalSelected: ok + maybe };
   }, [draftMarks]);
 
-  const unitLabel = event.granularity === 'date' ? '日' : '枠';
+  const unitLabel =
+    event.granularity === 'date' ? t('common.unit.day') : t('common.unit.slot');
 
   const activeMemberId = hoveredMemberId ?? pinnedMemberId;
   const activeMember = useMemo(
@@ -272,7 +275,7 @@ export function PollView({
       if (agg) {
         return {
           slotKey: hoveredSlotKey,
-          label: formatSlotKeyJa(event, hoveredSlotKey),
+          label: formatSlotKeyJa(event, hoveredSlotKey, locale),
           ok: agg.ok,
           maybe: agg.maybe,
           unavailable: agg.unavailable,
@@ -293,7 +296,7 @@ export function PollView({
       );
       return {
         slotKey: matchedBlock.id,
-        label: formatSlotKeyJa(event, matchedBlock.id),
+        label: formatSlotKeyJa(event, matchedBlock.id, locale),
         ok: matchedBlock.ok,
         maybe: matchedBlock.maybe,
         unavailable,
@@ -305,7 +308,7 @@ export function PollView({
     if (singleAgg) {
       return {
         slotKey: targetId,
-        label: formatSlotKeyJa(event, targetId),
+        label: formatSlotKeyJa(event, targetId, locale),
         ok: singleAgg.ok,
         maybe: singleAgg.maybe,
         unavailable: singleAgg.unavailable,
@@ -320,7 +323,7 @@ export function PollView({
     if (firstAgg) {
       return {
         slotKey: targetId,
-        label: formatSlotKeyJa(event, targetId),
+        label: formatSlotKeyJa(event, targetId, locale),
         ok: firstAgg.ok,
         maybe: firstAgg.maybe,
         unavailable: firstAgg.unavailable,
@@ -328,7 +331,7 @@ export function PollView({
       };
     }
     return null;
-  }, [hoveredSlotKey, inspectedBlockId, topBlocks, aggregates, event]);
+  }, [hoveredSlotKey, inspectedBlockId, topBlocks, aggregates, event, locale]);
 
   const handleDraftChange = (next: Record<string, Availability>) => {
     setClearedBackup(null);
@@ -352,7 +355,7 @@ export function PollView({
     const count = Object.keys(autoMarks).length;
     setClearedBackup(totalSelected > 0 ? { ...draftMarks } : null);
     setDraftMarks(autoMarks);
-    onToast(`空いている${count}${unitLabel}を自動で ○ にしました`);
+    onToast(t('poll.toastAutoFilled', { count, unit: unitLabel }));
   };
 
   const handlePruneBusy = () => {
@@ -366,12 +369,12 @@ export function PollView({
       }
     }
     if (removed === 0) {
-      onToast('予定と重なっている選択はありませんでした');
+      onToast(t('poll.toastNoOverlap'));
       return;
     }
     setClearedBackup({ ...draftMarks });
     setDraftMarks(next);
-    onToast(`予定と重なる${removed}${unitLabel}を外しました`);
+    onToast(t('poll.toastPruned', { count: removed, unit: unitLabel }));
   };
 
   const startEditingResponse = (resp: PollResponse) => {
@@ -394,11 +397,11 @@ export function PollView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      onToast('名前を入力してください');
+      onToast(t('poll.toastNeedName'));
       return;
     }
     if (totalSelected === 0) {
-      onToast(`候補を1${unitLabel}以上選んでください`);
+      onToast(t('poll.toastNeedSlot', { unit: unitLabel }));
       return;
     }
     setSaving(true);
@@ -417,10 +420,14 @@ export function PollView({
       setMyIdentityId(result.response.id);
       setEditingResponseId(result.response.id);
       onEventUpdated(result.event);
-      onToast(editingResponseId ? '回答を更新しました' : '回答を保存しました');
+      onToast(
+        editingResponseId
+          ? t('poll.toastResponseUpdated')
+          : t('poll.toastResponseSaved'),
+      );
       onViewModeChange('results');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '保存に失敗しました');
+      onToast(err instanceof Error ? err.message : t('poll.toastSaveFailed'));
     } finally {
       setSaving(false);
     }
@@ -439,9 +446,9 @@ export function PollView({
       }
       if (pinnedMemberId === respId) setPinnedMemberId(null);
       onEventUpdated(result.event);
-      onToast('回答を削除しました');
+      onToast(t('poll.toastResponseDeleted'));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '削除に失敗しました');
+      onToast(err instanceof Error ? err.message : t('poll.toastDeleteFailed'));
     } finally {
       setSaving(false);
     }
@@ -463,8 +470,10 @@ export function PollView({
         onEventUpdated(result.event);
         onToast(
           nextDecided
-            ? `${formatSlotKeyJa(event, nextDecided)} に決定しました`
-            : '決定日程を解除しました',
+            ? t('poll.toastDecided', {
+                slot: formatSlotKeyJa(event, nextDecided, locale),
+              })
+            : t('poll.toastUndecided'),
         );
       } else {
         const result = await updateEventApi(event.id, {
@@ -473,12 +482,12 @@ export function PollView({
           creatorToken,
         });
         onEventUpdated(result.event);
-        onToast(result.event.closed ? '回答を締め切りました' : '回答を再開しました');
+        onToast(result.event.closed ? t('poll.toastClosed') : t('poll.toastReopened'));
       }
       setPendingAction(null);
       setPasscodeInput('');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '更新に失敗しました');
+      onToast(err instanceof Error ? err.message : t('poll.toastUpdateFailed'));
     }
   };
 
@@ -495,25 +504,34 @@ export function PollView({
 
   const cardStatusText = useMemo(() => {
     if (viewMode === 'answer') {
-      if (totalSelected === 0) return '未選択';
+      if (totalSelected === 0) return t('poll.statusUnselected');
       if (maybeCount > 0 && okCount > 0) return `○ ${okCount} · △ ${maybeCount}`;
       if (maybeCount > 0) return `△ ${maybeCount}${unitLabel}`;
-      return `${okCount}${unitLabel}選択`;
+      return t('poll.statusSelected', { count: okCount, unit: unitLabel });
     }
     if (activeMember) {
       const mCount = Object.keys(activeMember.marks).length;
       return `${activeMember.name} · ${mCount}${unitLabel}`;
     }
-    return `${event.responses.length}人が回答`;
-  }, [viewMode, totalSelected, okCount, maybeCount, unitLabel, activeMember, event.responses.length]);
+    return t('poll.statusResponses', { count: event.responses.length });
+  }, [
+    viewMode,
+    totalSelected,
+    okCount,
+    maybeCount,
+    unitLabel,
+    activeMember,
+    event.responses.length,
+    t,
+  ]);
 
   const cardActionLabel =
     viewMode === 'answer'
-      ? 'クリア'
+      ? t('common.clear')
       : pinnedMemberId
-        ? '解除'
+        ? t('poll.actionResetFilter')
         : heatmapFilter !== 'all'
-          ? 'すべて表示'
+          ? t('poll.actionShowAll')
           : undefined;
 
   const handleCardAction = () => {
@@ -528,10 +546,10 @@ export function PollView({
 
   const granularityText =
     event.granularity === 'date'
-      ? '日単位'
+      ? t('common.granularity.date')
       : event.granularity === 'period'
-        ? '時間帯'
-        : `${event.timeConfig.stepMinutes}分刻み`;
+        ? t('common.granularity.period')
+        : t('common.granularity.minutes', { minutes: event.timeConfig.stepMinutes });
 
   return (
     <main className="mx-auto w-full max-w-[1060px] px-4 pb-16 sm:px-8">
@@ -539,10 +557,8 @@ export function PollView({
       {justCreated && (
         <div className="animate-gentle-in mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--hairline-strong)] bg-[#fefffd] px-4 py-3">
           <div className="text-[13.5px] text-[#17161b]">
-            <span className="font-semibold">アンケートを作成しました。</span>
-            <span className="ml-1.5 text-[#5e605c]">
-              URLを共有して回答を集められます。
-            </span>
+            <span className="font-semibold">{t('poll.createdBannerLead')}</span>
+            <span className="ml-1.5 text-[#5e605c]">{t('poll.createdBannerSub')}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <GlassButton
@@ -553,7 +569,7 @@ export function PollView({
               className="text-[12px] font-medium"
             >
               <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>回答用URLをコピー</span>
+              <span>{t('poll.copyAnswerBtn')}</span>
             </GlassButton>
             <GlassButton
               type="button"
@@ -561,12 +577,12 @@ export function PollView({
               className="text-[12px] font-medium"
             >
               <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>結果URLをコピー</span>
+              <span>{t('poll.copyResultsBtn')}</span>
             </GlassButton>
             {onDismissCreated && (
               <GlassButton
                 type="button"
-                aria-label="閉じる"
+                aria-label={t('common.close')}
                 onClick={onDismissCreated}
                 className="lg-round"
               >
@@ -585,15 +601,15 @@ export function PollView({
             <GlassSegmented
               glass
               kind="tabs"
-              aria-label="画面切替"
+              aria-label={t('poll.modeSwitchAria')}
               value={viewMode}
               onValueChange={(v) => onViewModeChange(v as 'answer' | 'results')}
             >
               <GlassSegmentedItem value="answer">
-                {editingResponseId ? '回答を編集' : '回答する'}
+                {editingResponseId ? t('poll.tabEditAnswer') : t('poll.tabAnswer')}
               </GlassSegmentedItem>
               <GlassSegmentedItem value="results">
-                <span>結果を見る</span>
+                <span>{t('poll.tabResults')}</span>
                 <span className="text-[12px] opacity-55 tabular-nums">
                   {event.responses.length}
                 </span>
@@ -604,35 +620,39 @@ export function PollView({
               event.allowMaybe ? (
                 <GlassSegmented
                   glass
-                  aria-label="選択スタンプ"
+                  aria-label={t('poll.brushAria')}
                   value={brush}
                   onValueChange={(v) => setBrush(v as Availability)}
                 >
                   <GlassSegmentedItem value="ok">
                     <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
-                    <span>参加OK</span>
+                    <span>{t('poll.brushOk')}</span>
                   </GlassSegmentedItem>
                   <GlassSegmentedItem value="maybe">
                     <span className="h-2.5 w-2.5 rounded-full bg-[#b8bdb5]" />
-                    <span>調整可 △</span>
+                    <span>{t('poll.brushMaybe')}</span>
                   </GlassSegmentedItem>
                 </GlassSegmented>
               ) : (
-                <span className="text-[12px] text-[#8a8d87]">○ 参加OKのみ受付</span>
+                <span className="text-[12px] text-[#8a8d87]">
+                  {t('poll.okOnlyNotice')}
+                </span>
               )
             ) : (
               <GlassSegmented
                 glass
-                aria-label="集計フィルター"
+                aria-label={t('poll.filterAria')}
                 value={pinnedMemberId ? 'all' : heatmapFilter}
                 onValueChange={(key) => {
                   setPinnedMemberId(null);
                   setHeatmapFilter(key as HeatmapFilter);
                 }}
               >
-                <GlassSegmentedItem value="all">すべて</GlassSegmentedItem>
-                <GlassSegmentedItem value="majority">過半数</GlassSegmentedItem>
-                <GlassSegmentedItem value="best">最多のみ</GlassSegmentedItem>
+                <GlassSegmentedItem value="all">{t('poll.filterAll')}</GlassSegmentedItem>
+                <GlassSegmentedItem value="majority">
+                  {t('poll.filterMajority')}
+                </GlassSegmentedItem>
+                <GlassSegmentedItem value="best">{t('poll.filterBest')}</GlassSegmentedItem>
               </GlassSegmented>
             )}
           </div>
@@ -707,9 +727,9 @@ export function PollView({
                 <span className="inline-flex items-center gap-1.5 text-[#9b4d31]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
                   <span>
-                    自分の予定：
+                    {t('poll.myBusyPrefix')}
                     {hoveredBusyEvents
-                      .map((ev) => `${formatExternalEventTime(ev)} ${ev.title}`)
+                      .map((ev) => `${formatExternalEventTime(ev, locale)} ${ev.title}`)
                       .join(' · ')}
                   </span>
                 </span>
@@ -717,16 +737,16 @@ export function PollView({
                 <>
                   <span>
                     {closed
-                      ? 'この日程調整は締め切られています'
+                      ? t('poll.closedNotice')
                       : event.allowMaybe
-                        ? 'ドラッグで連続選択 · Shift押しで △ 調整可 · 縦横スクロール対応'
-                        : 'ドラッグで連続選択 · 縦横スクロール対応'}
+                        ? t('poll.hintWithMaybe')
+                        : t('poll.hintNoMaybe')}
                   </span>
                   <div className="flex items-center gap-3">
                     {importedEvents.length > 0 && (
                       <span className="inline-flex items-center gap-1 text-[#9b4d31]">
                         <span className="h-1.5 w-1.5 rounded-full bg-[#b85d3b]" />
-                        <span>予定あり（非公開）</span>
+                        <span>{t('poll.busyPrivateTag')}</span>
                       </span>
                     )}
                     {clearedBackup && (
@@ -736,24 +756,24 @@ export function PollView({
                         className="focus-ring inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[#17161b] transition-colors hover:bg-[#ebedea]"
                       >
                         <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                        <span>クリアを戻す</span>
+                        <span>{t('poll.undoClear')}</span>
                       </button>
                     )}
                   </div>
                 </>
               )
             ) : activeMember ? (
-              <span>{activeMember.name} の回答を表示中</span>
+              <span>{t('poll.showingMember', { name: activeMember.name })}</span>
             ) : (
               <>
-                <span>枠をクリックして参加メンバーを確認</span>
+                <span>{t('poll.heatmapHint')}</span>
                 <div className="flex items-center gap-1.5">
-                  <span>少</span>
+                  <span>{t('poll.scaleLow')}</span>
                   <span className="h-2.5 w-2.5 rounded-full bg-[#e8ebe6]" />
                   <span className="h-2.5 w-2.5 rounded-full bg-[#d4d8d2]" />
                   <span className="h-2.5 w-2.5 rounded-full bg-[#565860]" />
                   <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
-                  <span>多</span>
+                  <span>{t('poll.scaleHigh')}</span>
                 </div>
               </>
             )}
@@ -772,28 +792,28 @@ export function PollView({
                 <GlassButton
                   type="button"
                   onClick={onEditEvent}
-                  aria-label="アンケート内容を編集"
-                  title="アンケート内容を編集"
+                  aria-label={t('poll.editEventAria')}
+                  title={t('poll.editEventAria')}
                   className="text-[12px] font-medium"
                 >
                   <SlidersHorizontal className="h-3 w-3" strokeWidth={1.75} />
-                  <span>編集</span>
+                  <span>{t('common.edit')}</span>
                 </GlassButton>
                 <GlassButton
                   type="button"
                   onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
-                  title={closed ? '回答を再開する' : '回答を締め切る'}
+                  title={closed ? t('poll.reopenTitle') : t('poll.closeTitle')}
                   className="text-[12px] font-medium"
                 >
                   {closed ? (
                     <>
                       <Lock className="h-3 w-3" strokeWidth={1.75} />
-                      <span>締切済</span>
+                      <span>{t('poll.statusClosed')}</span>
                     </>
                   ) : (
                     <>
                       <Unlock className="h-3 w-3" strokeWidth={1.75} />
-                      <span>受付中</span>
+                      <span>{t('poll.statusOpen')}</span>
                     </>
                   )}
                 </GlassButton>
@@ -807,7 +827,11 @@ export function PollView({
                   <span>·</span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#cf3e36]" />
-                    <span>締切 {formatDeadlineShortJa(event.deadline)}</span>
+                    <span>
+                      {t('poll.deadlineLabel', {
+                        deadline: formatDeadlineShortJa(event.deadline, locale),
+                      })}
+                    </span>
                   </span>
                 </>
               )}
@@ -823,9 +847,11 @@ export function PollView({
             {event.decidedSlot && (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#ebedea] px-3.5 py-2.5">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-medium text-[#5e605c]">決定日時</div>
+                  <div className="text-[11px] font-medium text-[#5e605c]">
+                    {t('poll.decidedTitle')}
+                  </div>
                   <div className="text-[13.5px] font-semibold text-[#17161b] tabular-nums">
-                    {formatSlotKeyJa(event, event.decidedSlot)}
+                    {formatSlotKeyJa(event, event.decidedSlot, locale)}
                   </div>
                 </div>
                 <GlassGroup spacing={6} className="flex items-center gap-1.5">
@@ -867,7 +893,7 @@ export function PollView({
                   type="password"
                   value={passcodeInput}
                   onChange={(e) => setPasscodeInput(e.target.value)}
-                  placeholder="幹事パスコード"
+                  placeholder={t('poll.passcodePlaceholder')}
                   autoFocus
                   className="min-w-0 flex-1 bg-transparent px-2 text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
                 />
@@ -875,14 +901,14 @@ export function PollView({
                   type="submit"
                   className="rounded-full bg-[#17161b] px-3 py-1 text-[12px] font-medium text-[#fefffd]"
                 >
-                  確定
+                  {t('poll.passcodeConfirm')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setPendingAction(null)}
                   className="px-1.5 text-[12px] text-[#8a8d87] hover:text-[#17161b]"
                 >
-                  中止
+                  {t('poll.passcodeCancel')}
                 </button>
               </form>
             )}
@@ -909,7 +935,7 @@ export function PollView({
                     setImportedEvents([]);
                     setImportedSource(null);
                     setHoveredBusyKey(null);
-                    onToast('読み込んだ予定をクリアしました');
+                    onToast(t('poll.toastClearedImported'));
                   }}
                   onAutoFillFree={handleAutoFillFree}
                   onPruneBusy={handlePruneBusy}
@@ -921,7 +947,9 @@ export function PollView({
               {editingResponseId && (
                 <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl bg-[#ebedea] px-3.5 py-2.5 text-[12.5px]">
                   <span className="font-medium text-[#17161b]">
-                    「{name || '回答'}」を編集中
+                    {t('poll.editingBanner', {
+                      name: name || t('poll.editingFallbackName'),
+                    })}
                   </span>
                   <button
                     type="button"
@@ -929,7 +957,7 @@ export function PollView({
                     className="focus-ring inline-flex items-center gap-1 rounded-full bg-[#fefffd] px-2.5 py-1 text-[11.5px] font-medium text-[#5e605c] hover:text-[#17161b]"
                   >
                     <UserPlus className="h-3 w-3" strokeWidth={1.75} />
-                    <span>別の人で新規回答</span>
+                    <span>{t('poll.newPersonBtn')}</span>
                   </button>
                 </div>
               )}
@@ -940,7 +968,7 @@ export function PollView({
                     htmlFor="norn-name"
                     className="mb-1.5 block text-[13px] font-medium text-[#17161b]"
                   >
-                    名前
+                    {t('poll.nameLabel')}
                   </label>
                   <input
                     id="norn-name"
@@ -949,7 +977,7 @@ export function PollView({
                     disabled={closed}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="表示名を入力"
+                    placeholder={t('poll.namePlaceholder')}
                     className="apple-input w-full px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87] disabled:opacity-50"
                   />
                 </div>
@@ -959,8 +987,10 @@ export function PollView({
                     htmlFor="norn-comment"
                     className="mb-1.5 block text-[13px] font-medium text-[#17161b]"
                   >
-                    ひとことメモ
-                    <span className="ml-1.5 text-[12px] font-normal text-[#8a8d87]">任意</span>
+                    {t('poll.commentLabel')}
+                    <span className="ml-1.5 text-[12px] font-normal text-[#8a8d87]">
+                      {t('common.optional')}
+                    </span>
                   </label>
                   <input
                     id="norn-comment"
@@ -969,13 +999,13 @@ export function PollView({
                     disabled={closed}
                     value={comment}
                     onChange={(e) => setComment(e.target.value)}
-                    placeholder="例：遅れて合流可、機材あり"
+                    placeholder={t('poll.commentPlaceholder')}
                     className="apple-input w-full px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87] disabled:opacity-50"
                   />
                 </div>
 
                 <div className="flex items-center justify-between text-[13px] text-[#5e605c] tabular-nums">
-                  <span>選択中</span>
+                  <span>{t('poll.selectedSummary')}</span>
                   <span>
                     ○ {okCount}
                     {unitLabel}
@@ -997,10 +1027,10 @@ export function PollView({
                     className="flex-1 text-[14px] font-medium"
                   >
                     {saving
-                      ? '保存中...'
+                      ? t('poll.saveSaving')
                       : editingResponseId
-                        ? '回答を更新する'
-                        : '回答を保存する'}
+                        ? t('poll.saveUpdate')
+                        : t('poll.saveNew')}
                   </GlassButton>
 
                   {editingResponseId && !closed && (
@@ -1008,8 +1038,8 @@ export function PollView({
                       type="button"
                       disabled={saving}
                       onClick={() => void handleDeleteResponse(editingResponseId)}
-                      aria-label="回答を削除"
-                      title="この回答を削除"
+                      aria-label={t('poll.deleteResponseAria')}
+                      title={t('poll.deleteResponseTitle')}
                       style={{ '--lg-button-height': '40px' } as React.CSSProperties}
                       className="lg-round"
                     >
@@ -1024,10 +1054,10 @@ export function PollView({
                 <div className="mt-7 border-t border-[var(--hairline)] pt-5">
                   <div className="mb-2.5 flex items-center justify-between">
                     <span className="text-[12px] font-medium text-[#5e605c]">
-                      登録済みの回答を編集（タップで読込）
+                      {t('poll.existingHeading')}
                     </span>
                     <span className="text-[12px] text-[#8a8d87] tabular-nums">
-                      {event.responses.length}人
+                      {t('common.personCount', { count: event.responses.length })}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -1054,7 +1084,7 @@ export function PollView({
                                 active ? 'text-[#fefffd]/70' : 'text-[#8a8d87]'
                               }`}
                             >
-                              自分
+                              {t('poll.meBadge')}
                             </span>
                           )}
                         </button>
@@ -1076,7 +1106,7 @@ export function PollView({
                         <strong className="font-medium text-[#17161b]">
                           {mySavedResponse.name}
                         </strong>{' '}
-                        で回答済み
+                        {t('poll.answeredAs')}
                       </span>
                       <GlassButton
                         type="button"
@@ -1086,13 +1116,13 @@ export function PollView({
                         className="shrink-0 text-[12px] font-medium"
                       >
                         <Pencil className="h-3 w-3" strokeWidth={1.75} />
-                        <span>回答を編集</span>
+                        <span>{t('poll.tabEditAnswer')}</span>
                       </GlassButton>
                     </>
                   ) : (
                     <>
                       <span className="text-[13px] text-[#5e605c]">
-                        まだ回答していません
+                        {t('poll.notAnsweredYet')}
                       </span>
                       <GlassButton
                         type="button"
@@ -1102,7 +1132,7 @@ export function PollView({
                         className="shrink-0 text-[12px] font-medium"
                       >
                         <Pencil className="h-3 w-3" strokeWidth={1.75} />
-                        <span>自分も回答する</span>
+                        <span>{t('poll.answerNowBtn')}</span>
                       </GlassButton>
                     </>
                   )}
@@ -1113,15 +1143,17 @@ export function PollView({
               <div>
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="text-[13px] font-medium text-[#5e605c]">
-                    {event.granularity === 'date' ? '有力な候補日' : '有力な候補日時'}
+                    {event.granularity === 'date'
+                      ? t('poll.topDatesHeading')
+                      : t('poll.topSlotsHeading')}
                   </h3>
                   <span className="text-[12px] text-[#8a8d87] tabular-nums">
-                    全{event.responses.length}人中
+                    {t('poll.ofTotal', { count: event.responses.length })}
                   </span>
                 </div>
 
                 {topBlocks.length === 0 ? (
-                  <p className="text-[13px] text-[#8a8d87]">まだ回答がありません</p>
+                  <p className="text-[13px] text-[#8a8d87]">{t('poll.noResponses')}</p>
                 ) : (
                   <div className="space-y-1.5">
                     {topBlocks.map((block) => {
@@ -1159,7 +1191,7 @@ export function PollView({
                               </span>
                               {isDecided && (
                                 <span className="shrink-0 rounded-full bg-[#17161b] px-2 py-0.5 text-[10px] font-medium text-[#fefffd]">
-                                  決定
+                                  {t('poll.decidedBadge')}
                                 </span>
                               )}
                             </div>
@@ -1215,13 +1247,15 @@ export function PollView({
                       >
                         <Check className="h-3 w-3" strokeWidth={2} />
                         <span>
-                          {event.decidedSlot === activeDetail.slotKey ? '決定中' : 'これに決定'}
+                          {event.decidedSlot === activeDetail.slotKey
+                            ? t('poll.decidedBtnActive')
+                            : t('poll.decideBtn')}
                         </span>
                       </GlassButton>
                       <GlassButton
                         type="button"
-                        title=".icsカレンダーファイルを保存"
-                        aria-label=".ics保存"
+                        title={t('poll.icsDownloadTitle')}
+                        aria-label={t('poll.icsDownloadAria')}
                         onClick={() => downloadIcsFile(event, activeDetail.slotKey)}
                         className="lg-round"
                       >
@@ -1246,7 +1280,7 @@ export function PollView({
                             </span>
                           ))
                         ) : (
-                          <span className="text-[#8a8d87]">なし</span>
+                          <span className="text-[#8a8d87]">{t('common.none')}</span>
                         )}
                       </div>
                     </div>
@@ -1275,7 +1309,7 @@ export function PollView({
                           × {activeDetail.unavailable.length}
                         </span>
                         <span className="text-[12px] text-[#8a8d87]">
-                          {activeDetail.unavailable.map((r) => r.name).join('・')}
+                          {activeDetail.unavailable.map((r) => r.name).join(' · ')}
                         </span>
                       </div>
                     )}
@@ -1288,13 +1322,15 @@ export function PollView({
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
                     <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>回答者一覧</span>
+                    <span>{t('poll.respondentsHeading')}</span>
                   </h3>
-                  <span className="text-[11px] text-[#8a8d87]">ホバーで予定を表示</span>
+                  <span className="text-[11px] text-[#8a8d87]">
+                    {t('poll.hoverHint')}
+                  </span>
                 </div>
 
                 {event.responses.length === 0 ? (
-                  <p className="text-[13px] text-[#8a8d87]">まだ回答がありません</p>
+                  <p className="text-[13px] text-[#8a8d87]">{t('poll.noResponses')}</p>
                 ) : (
                   <div className="divide-y divide-[var(--hairline)]">
                     {event.responses.map((resp) => {
@@ -1331,7 +1367,7 @@ export function PollView({
                               </span>
                               {isMine && (
                                 <span className="rounded-full bg-[#17161b] px-1.5 py-0.5 text-[10px] font-medium text-[#fefffd]">
-                                  自分
+                                  {t('poll.meBadge')}
                                 </span>
                               )}
                             </div>
@@ -1344,14 +1380,14 @@ export function PollView({
                               {!closed && (
                                 <button
                                   type="button"
-                                  title={`${resp.name}の回答を編集`}
+                                  title={t('poll.editMemberTitle', { name: resp.name })}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     startEditingResponse(resp);
                                   }}
                                   className="focus-ring rounded-full bg-[#fefffd] px-2 py-0.5 text-[11px] font-medium text-[#5e605c] ring-1 ring-[var(--hairline)] transition-colors hover:text-[#17161b]"
                                 >
-                                  編集
+                                  {t('common.edit')}
                                 </button>
                               )}
                             </div>

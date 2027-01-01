@@ -1,6 +1,7 @@
 import { refreshGlass } from '@glass-hq/liquid-glass';
 import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { useEffect, useRef } from 'react';
+import { useI18n } from '../lib/i18n';
 
 export type UnsavedContext = 'create' | 'edit' | 'answer';
 
@@ -11,36 +12,13 @@ interface UnsavedChangesDialogProps {
   onDiscard: () => void;
 }
 
-const COPY: Record<
-  UnsavedContext,
-  { title: string; body: string; stayLabel: string; discardLabel: string }
-> = {
-  create: {
-    title: '作成中の内容を破棄しますか？',
-    body: '入力したイベント名や候補日はまだ保存されていません。このまま移動すると入力内容は消えます。',
-    stayLabel: '入力を続ける',
-    discardLabel: '破棄して移動',
-  },
-  edit: {
-    title: '編集中の変更を破棄しますか？',
-    body: '変更内容がまだ保存されていません。このまま移動すると編集内容は元に戻ります。',
-    stayLabel: '編集を続ける',
-    discardLabel: '破棄して移動',
-  },
-  answer: {
-    title: '未保存の回答を破棄しますか？',
-    body: '入力した出欠やメモがまだ保存されていません。このまま移動すると入力内容は消えます。',
-    stayLabel: '入力を続ける',
-    discardLabel: '破棄して移動',
-  },
-};
-
 export function UnsavedChangesDialog({
   open,
   context,
   onStay,
   onDiscard,
 }: UnsavedChangesDialogProps) {
+  const { t } = useI18n();
   const stayRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -64,7 +42,24 @@ export function UnsavedChangesDialog({
 
   if (!open) return null;
 
-  const copy = COPY[context];
+  const title =
+    context === 'create'
+      ? t('unsaved.create.title')
+      : context === 'edit'
+        ? t('unsaved.edit.title')
+        : t('unsaved.answer.title');
+  const body =
+    context === 'create'
+      ? t('unsaved.create.body')
+      : context === 'edit'
+        ? t('unsaved.edit.body')
+        : t('unsaved.answer.body');
+  const stayLabel =
+    context === 'create'
+      ? t('unsaved.create.stay')
+      : context === 'edit'
+        ? t('unsaved.edit.stay')
+        : t('unsaved.answer.stay');
 
   return (
     <div
@@ -82,24 +77,29 @@ export function UnsavedChangesDialog({
           id="unsaved-dialog-title"
           className="text-[17px] font-semibold tracking-[-0.02em] text-[#17161b]"
         >
-          {copy.title}
+          {title}
         </h2>
         <p
           id="unsaved-dialog-desc"
           className="mt-2 text-[13.5px] leading-relaxed text-[#5e605c]"
         >
-          {copy.body}
+          {body}
         </p>
 
         <div className="mt-6 flex items-center justify-end gap-2">
           <GlassButton
             ref={stayRef}
             type="button"
-            style={{ '--lg-button-height': '38px', '--lg-button-padding': '15px' } as React.CSSProperties}
+            style={
+              {
+                '--lg-button-height': '38px',
+                '--lg-button-padding': '15px',
+              } as React.CSSProperties
+            }
             onClick={onStay}
             className="text-[13px] font-medium"
           >
-            {copy.stayLabel}
+            {stayLabel}
           </GlassButton>
           <GlassButton
             type="button"
@@ -114,7 +114,7 @@ export function UnsavedChangesDialog({
             onClick={onDiscard}
             className="text-[13px] font-medium"
           >
-            {copy.discardLabel}
+            {t('unsaved.discard')}
           </GlassButton>
         </div>
       </div>

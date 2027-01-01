@@ -2,11 +2,12 @@ import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   buildTimeRows,
+  formatColDateHeader,
+  formatRangeSeparator,
   makeSlotKey,
-  parseIsoDate,
   toIsoDate,
-  WEEKDAYS_JA,
 } from '../lib/dates';
+import { useI18n } from '../lib/i18n';
 import type { BufferOnlyCell, MergedBusyBlock } from '../lib/calendarSync';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
 import type { Availability, SlotAggregate, TimeConfig } from '../types';
@@ -48,15 +49,6 @@ interface LiquidTimeGridProps {
   readOnly?: boolean;
 }
 
-function formatColHeader(iso: string): { md: string; dow: string } {
-  const { year, month, day } = parseIsoDate(iso);
-  const d = new Date(year, month - 1, day);
-  return {
-    md: `${month}/${day}`,
-    dow: WEEKDAYS_JA[(d.getDay() + 6) % 7],
-  };
-}
-
 export function LiquidTimeGrid({
   mode,
   granularity,
@@ -85,6 +77,7 @@ export function LiquidTimeGrid({
   onHoverBusy,
   readOnly = false,
 }: LiquidTimeGridProps) {
+  const { locale, t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
@@ -96,8 +89,8 @@ export function LiquidTimeGrid({
   }, []);
 
   const timeRows = useMemo(
-    () => buildTimeRows(granularity, timeConfig),
-    [granularity, timeConfig],
+    () => buildTimeRows(granularity, timeConfig, locale),
+    [granularity, timeConfig, locale],
   );
 
   const cols = candidateDates.length;
@@ -369,12 +362,13 @@ export function LiquidTimeGrid({
   };
 
   const headingRange = useMemo(() => {
-    if (candidateDates.length === 0) return '候補日なし';
-    const first = formatColHeader(candidateDates[0]);
+    if (candidateDates.length === 0) return t('grid.noCandidates');
+    const first = formatColDateHeader(candidateDates[0], locale);
     if (candidateDates.length === 1) return `${first.md} (${first.dow})`;
-    const last = formatColHeader(candidateDates[candidateDates.length - 1]);
-    return `${first.md} 〜 ${last.md}`;
-  }, [candidateDates]);
+    const last = formatColDateHeader(candidateDates[candidateDates.length - 1], locale);
+    const sep = formatRangeSeparator(locale);
+    return `${first.md} ${sep} ${last.md}`;
+  }, [candidateDates, locale, t]);
 
   const rowHeightClass =
     granularity === 'period'
@@ -394,7 +388,7 @@ export function LiquidTimeGrid({
     return (
       <div className="bezel-frame">
         <div className="bezel-card px-6 py-12 text-center text-[14px] text-[#8a8d87]">
-          候補日が設定されていません
+          {t('grid.noCandidatesBody')}
         </div>
       </div>
     );
@@ -411,7 +405,7 @@ export function LiquidTimeGrid({
             </h2>
             {cols > 6 && (
               <span className="hidden whitespace-nowrap text-[11px] text-[#8a8d87] sm:inline">
-                横スクロール可 · {cols}日間
+                {t('grid.scrollHint', { count: cols })}
               </span>
             )}
           </div>
@@ -448,7 +442,7 @@ export function LiquidTimeGrid({
                 style={{ gridTemplateColumns: `repeat(${cols}, minmax(${minColPx}px, 1fr))` }}
               >
                 {candidateDates.map((iso) => {
-                  const { md, dow } = formatColHeader(iso);
+                  const { md, dow } = formatColDateHeader(iso, locale);
                   const isToday = iso === todayIso;
                   return (
                     <div key={iso} className="relative py-1 pb-2 text-center">
@@ -458,7 +452,7 @@ export function LiquidTimeGrid({
                       <div className="text-[11px] text-[#8a8d87]">{dow}</div>
                       {isToday && (
                         <span
-                          aria-label="今日"
+                          aria-label={t('common.today')}
                           className="mx-auto mt-0.5 block h-[4.5px] w-[4.5px] rounded-full bg-[#17161b]"
                         />
                       )}
@@ -501,7 +495,7 @@ export function LiquidTimeGrid({
               <div
                 ref={gridRef}
                 role="grid"
-                aria-label="時間帯グリッド"
+                aria-label={t('grid.ariaLabel')}
                 onPointerMove={handleGridPointerMove}
                 onPointerLeave={handleGridPointerLeave}
                 onContextMenu={(e) => {
@@ -555,7 +549,7 @@ export function LiquidTimeGrid({
                           <div className="flex h-full w-full items-center justify-center rounded-[9px] bg-[#f4ebe7]/50">
                             {bufferMinutes > 0 && (
                               <span className="text-[9.5px] font-normal text-[#b17e6b] tabular-nums">
-                                ±{bufferMinutes}分
+                                {t('grid.bufferTag', { mins: bufferMinutes })}
                               </span>
                             )}
                           </div>

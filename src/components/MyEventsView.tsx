@@ -10,7 +10,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
-import { formatDateShortJa } from '../lib/dates';
+import {
+  formatCreatedDateLocalized,
+  formatDateShortJa,
+  formatRangeSeparator,
+} from '../lib/dates';
+import { useI18n } from '../lib/i18n';
 import { getSavedIdentity, type TrackedRole } from '../lib/localHistory';
 import type { PollSummary, ScheduleGranularity } from '../types';
 import { NornMark } from './NornMark';
@@ -33,30 +38,6 @@ interface MyEventsViewProps {
   onCopyUrl: (id: string) => void;
 }
 
-function granularityLabel(g: ScheduleGranularity): string {
-  if (g === 'time') return '時間刻み';
-  if (g === 'period') return '時間帯';
-  return '日単位';
-}
-
-function formatCreatedDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10).replace(/-/g, '/');
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}/${m}/${day}`;
-}
-
-function formatDateRange(summary: PollSummary): string {
-  if (!summary.dateRangeStart) return '全日対象';
-  const start = formatDateShortJa(summary.dateRangeStart);
-  if (!summary.dateRangeEnd || summary.dateRangeEnd === summary.dateRangeStart) {
-    return start;
-  }
-  return `${start} 〜 ${formatDateShortJa(summary.dateRangeEnd)}`;
-}
-
 export function MyEventsView({
   items,
   loading,
@@ -68,9 +49,26 @@ export function MyEventsView({
   onDeleteEvent,
   onCopyUrl,
 }: MyEventsViewProps) {
+  const { locale, t } = useI18n();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const granularityLabel = (g: ScheduleGranularity): string => {
+    if (g === 'time') return t('common.granularity.time');
+    if (g === 'period') return t('common.granularity.period');
+    return t('common.granularity.date');
+  };
+
+  const formatDateRange = (summary: PollSummary): string => {
+    if (!summary.dateRangeStart) return t('home.allDays');
+    const start = formatDateShortJa(summary.dateRangeStart, locale);
+    if (!summary.dateRangeEnd || summary.dateRangeEnd === summary.dateRangeStart) {
+      return start;
+    }
+    const sep = formatRangeSeparator(locale);
+    return `${start} ${sep} ${formatDateShortJa(summary.dateRangeEnd, locale)}`;
+  };
 
   const handleCopyClick = (id: string) => {
     onCopyUrl(id);
@@ -92,15 +90,15 @@ export function MyEventsView({
 
   return (
     <main className="mx-auto w-full max-w-[760px] px-4 pt-2 pb-16 sm:px-8 sm:pt-4">
-      {/* Top row matching Yotei-kun layout: マイイベント + 新規作成 */}
+      {/* Top row matching Yotei-kun layout: My Events + New Poll */}
       <div className="mb-5 flex items-center justify-between gap-3">
         <div className="flex items-baseline gap-2">
           <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[#17161b]">
-            マイイベント
+            {t('home.heading')}
           </h1>
           {items.length > 0 && (
             <span className="text-[12.5px] text-[#8a8d87] tabular-nums">
-              {items.length}件
+              {t('home.count', { count: items.length })}
             </span>
           )}
         </div>
@@ -117,26 +115,24 @@ export function MyEventsView({
           onClick={onCreateNew}
         >
           <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-          <span className="text-[13px] font-medium">新規作成</span>
+          <span className="text-[13px] font-medium">{t('home.createBtn')}</span>
         </GlassButton>
       </div>
 
       {loading && items.length === 0 ? (
         <div className="rounded-[22px] border border-black/[0.06] bg-[#fefffd] px-6 py-14 text-center text-[13.5px] text-[#8a8d87]">
-          読み込み中...
+          {t('common.loading')}
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-[24px] border border-black/[0.06] bg-[#fefffd] px-6 py-14 text-center shadow-[0_1px_3px_rgba(23,22,27,0.03)]">
           <NornMark className="mx-auto h-[28px] w-[42px] text-[#17161b]" />
           <h2 className="mt-4 text-[17px] font-semibold tracking-[-0.02em] text-[#17161b]">
-            まだイベントがありません
+            {t('home.emptyTitle')}
           </h2>
           <p className="mx-auto mt-1.5 max-w-[380px] text-[13.5px] leading-relaxed text-[#5e605c]">
-            新しく日程調整を作成するか、共有された招待URLを開くとここに表示されます。
+            {t('home.emptyBody')}
           </p>
-          <p className="mt-2 text-[12px] text-[#8a8d87]">
-            自分が作成・参加したイベントのみこのブラウザに表示されます
-          </p>
+          <p className="mt-2 text-[12px] text-[#8a8d87]">{t('home.emptyNote')}</p>
           <div className="mt-6 flex justify-center">
             <GlassButton
               tint="#17161b"
@@ -150,7 +146,7 @@ export function MyEventsView({
               onClick={onCreateNew}
             >
               <Plus className="h-4 w-4" strokeWidth={2.2} />
-              <span className="text-[14px] font-medium">新しい日程調整を作る</span>
+              <span className="text-[14px] font-medium">{t('home.emptyCta')}</span>
             </GlassButton>
           </div>
         </div>
@@ -183,7 +179,9 @@ export function MyEventsView({
                         : 'bg-[#ebedea] text-[#5e605c]'
                     }`}
                   >
-                    {role === 'creator' ? '作成者' : '参加者'}
+                    {role === 'creator'
+                      ? t('common.role.creator')
+                      : t('common.role.participant')}
                   </span>
                 </div>
 
@@ -197,7 +195,9 @@ export function MyEventsView({
                     </span>
                   </div>
                   <div className="text-[12.5px] text-[#8a8d87]">
-                    作成日：{formatCreatedDate(summary.createdAt)}
+                    {t('home.createdAt', {
+                      date: formatCreatedDateLocalized(summary.createdAt, locale),
+                    })}
                   </div>
                 </div>
 
@@ -205,22 +205,22 @@ export function MyEventsView({
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[12px] font-medium text-[#17161b] tabular-nums">
                     {summary.responseCount > 0
-                      ? `${summary.responseCount}人が回答済み`
-                      : 'まだ回答なし'}
+                      ? t('home.respondedCount', { count: summary.responseCount })
+                      : t('home.noResponses')}
                   </span>
                   {mine && (
                     <span className="rounded-full border border-black/[0.09] px-2.5 py-0.5 text-[11.5px] text-[#5e605c]">
-                      {mine.name} で回答済
+                      {t('home.answeredAs', { name: mine.name })}
                     </span>
                   )}
                   {summary.decidedSlot && (
                     <span className="rounded-full bg-[#17161b] px-2.5 py-0.5 text-[11.5px] font-medium text-[#fefffd]">
-                      日程決定済
+                      {t('home.decided')}
                     </span>
                   )}
                   {summary.closed && (
                     <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11.5px] text-[#8a8d87]">
-                      締切済
+                      {t('home.closed')}
                     </span>
                   )}
                 </div>
@@ -234,7 +234,7 @@ export function MyEventsView({
                       className="text-[12.5px] font-medium"
                     >
                       <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>結果を見る</span>
+                      <span>{t('home.viewResults')}</span>
                     </GlassButton>
 
                     <GlassButton
@@ -243,7 +243,7 @@ export function MyEventsView({
                       className="text-[12.5px] font-medium"
                     >
                       <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>{mine ? '回答を編集' : '回答する'}</span>
+                      <span>{mine ? t('home.editAnswer') : t('home.answer')}</span>
                     </GlassButton>
 
                     {role === 'creator' && (
@@ -253,7 +253,7 @@ export function MyEventsView({
                         className="text-[12.5px] font-medium"
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        <span>内容を編集</span>
+                        <span>{t('home.editEvent')}</span>
                       </GlassButton>
                     )}
 
@@ -263,7 +263,7 @@ export function MyEventsView({
                       className="text-[12.5px] font-medium"
                     >
                       <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>同じ設定でコピーを作成</span>
+                      <span>{t('home.duplicate')}</span>
                     </GlassButton>
 
                     {role === 'creator' ? (
@@ -277,14 +277,16 @@ export function MyEventsView({
                             className="text-[12.5px] font-medium"
                           >
                             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            <span>{isDeleting ? '削除中...' : '本当に削除'}</span>
+                            <span>
+                              {isDeleting ? t('home.deleting') : t('home.confirmDelete')}
+                            </span>
                           </GlassButton>
                           <GlassButton
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             className="text-[12px]"
                           >
-                            キャンセル
+                            {t('common.cancel')}
                           </GlassButton>
                         </div>
                       ) : (
@@ -295,7 +297,7 @@ export function MyEventsView({
                           className="text-[12.5px] font-medium"
                         >
                           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>削除</span>
+                          <span>{t('common.delete')}</span>
                         </GlassButton>
                       )
                     ) : (
@@ -305,14 +307,14 @@ export function MyEventsView({
                         className="text-[12.5px] text-[#5e605c]"
                       >
                         <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        <span>非表示</span>
+                        <span>{t('home.hide')}</span>
                       </GlassButton>
                     )}
                   </div>
 
                   <GlassButton
                     type="button"
-                    aria-label="招待URLをコピー"
+                    aria-label={t('home.copyInviteAria')}
                     onClick={() => handleCopyClick(summary.id)}
                     className="lg-round"
                   >
