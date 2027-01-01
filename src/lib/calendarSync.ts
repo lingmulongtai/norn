@@ -7,6 +7,7 @@ import {
   makeSlotKey,
   minutesToHHMM,
   parseIsoDate,
+  zonedWallClockToUtcMs,
 } from './dates';
 import { parseIcsText, type ExternalCalendarEvent } from './icsParser';
 import { translate, type Locale } from './i18n';
@@ -499,30 +500,46 @@ function getSlotTimeBounds(
   event: PollEvent,
   slotKey: string,
 ): { startMs: number; endMs: number } | null {
+  const tz = event.timeZone || 'Asia/Tokyo';
   if (event.granularity === 'date') {
     const p = parseIsoDate(slotKey);
     const startMs = new Date(p.year, p.month - 1, p.day, 0, 0, 0).getTime();
     return { startMs, endMs: startMs + 24 * 60 * 60 * 1000 };
   }
+  if (event.granularity === 'custom') {
+    const [date, cid] = slotKey.split('#');
+    const slot = event.timeConfig.customSlots?.find((s) => s.id === cid && s.date === date);
+    if (!slot?.start) {
+      const p = parseIsoDate(date);
+      const startMs = new Date(p.year, p.month - 1, p.day, 0, 0, 0).getTime();
+      return { startMs, endMs: startMs + 24 * 60 * 60 * 1000 };
+    }
+    const startMin = hhmmToMinutes(slot.start);
+    const endMin = slot.end ? hhmmToMinutes(slot.end) : Math.min(24 * 60, startMin + 60);
+    return {
+      startMs: zonedWallClockToUtcMs(date, startMin, tz),
+      endMs: zonedWallClockToUtcMs(date, endMin, tz),
+    };
+  }
   if (event.granularity === 'period') {
     const [date, pid] = slotKey.split('@');
-    const p = parseIsoDate(date);
     const period = event.timeConfig.periods.find((item) => item.id === pid);
     const startMin = period?.start ? hhmmToMinutes(period.start) : 9 * 60;
     const endMin = period?.end ? hhmmToMinutes(period.end) : startMin + 180;
-    const startMs = new Date(p.year, p.month - 1, p.day, 0, startMin, 0).getTime();
-    const endMs = new Date(p.year, p.month - 1, p.day, 0, endMin, 0).getTime();
-    return { startMs, endMs };
+    return {
+      startMs: zonedWallClockToUtcMs(date, startMin, tz),
+      endMs: zonedWallClockToUtcMs(date, endMin, tz),
+    };
   }
   // time mode: YYYY-MM-DDTHH:MM
   const [date, hhmm] = slotKey.split('T');
   if (!hhmm) return null;
-  const p = parseIsoDate(date);
   const startMin = hhmmToMinutes(hhmm);
   const endMin = startMin + event.timeConfig.stepMinutes;
-  const startMs = new Date(p.year, p.month - 1, p.day, 0, startMin, 0).getTime();
-  const endMs = new Date(p.year, p.month - 1, p.day, 0, endMin, 0).getTime();
-  return { startMs, endMs };
+  return {
+    startMs: zonedWallClockToUtcMs(date, startMin, tz),
+    endMs: zonedWallClockToUtcMs(date, endMin, tz),
+  };
 }
 
 /**
@@ -542,7 +559,11 @@ export function buildBusyMap(
   if (event.granularity === 'date' && options.extraMonth) {
     for (const d of getMonthDates(options.extraMonth)) keys.add(d);
   }
-  if (event.granularity !== 'date' && keys.size === 0 && event.candidateDates.length > 0) {
+  if (
+    (event.granularity === 'period' || event.granularity === 'time') &&
+    keys.size === 0 &&
+    event.candidateDates.length > 0
+  ) {
     const rows = buildTimeRows(event.granularity, event.timeConfig);
     for (const d of event.candidateDates) {
       for (const r of rows) keys.add(makeSlotKey(event.granularity, d, r.id));
@@ -632,7 +653,7 @@ export function buildMergedBusyLayout(
   treatAllDayAsBusy: boolean,
   locale: Locale = 'ja',
 ): { blocks: MergedBusyBlock[]; bufferCells: BufferOnlyCell[] } {
-  if (event.granularity === 'date' || externalEvents.length === 0) {
+  if (event.granularity === 'date' || event.granularity === 'custom' || externalEvents.length === 0) {
     return { blocks: [], bufferCells: [] };
   }
 

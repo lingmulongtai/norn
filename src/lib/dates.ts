@@ -1,5 +1,6 @@
 import type {
   CandidateBlock,
+  CustomSlotOption,
   PeriodOption,
   PollEvent,
   PollResponse,
@@ -7,6 +8,150 @@ import type {
   TimeConfig,
 } from '../types';
 import { getDefaultPeriods, type Locale } from './i18n';
+
+export const COMMON_TIMEZONES = [
+  'Asia/Tokyo',
+  'Asia/Seoul',
+  'Asia/Taipei',
+  'Asia/Shanghai',
+  'Asia/Singapore',
+  'Australia/Sydney',
+  'Europe/London',
+  'Europe/Paris',
+  'America/New_York',
+  'America/Chicago',
+  'America/Los_Angeles',
+  'UTC',
+] as const;
+
+export function getBrowserTimeZone(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz) return tz;
+  } catch {
+    // ignore
+  }
+  return 'Asia/Tokyo';
+}
+
+export function getTimeZoneOffsetMinutes(timeZone: string, date: Date): number {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+    const rawHour = get('hour');
+    const hour = rawHour === 24 ? 0 : rawHour;
+    const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), hour, get('minute'), get('second'));
+    return Math.round((asUtc - date.getTime()) / 60000);
+  } catch {
+    return 0;
+  }
+}
+
+/** Convert wall-clock date/time in `fromTz` into an exact UTC epoch timestamp (ms). */
+export function zonedWallClockToUtcMs(
+  dateIso: string,
+  minuteOfDay: number,
+  fromTz: string,
+): number {
+  const { year, month, day } = parseIsoDate(dateIso);
+  const hh = Math.floor(minuteOfDay / 60);
+  const mm = minuteOfDay % 60;
+  const guessUtc = Date.UTC(year, month - 1, day, hh, mm, 0);
+  const off1 = getTimeZoneOffsetMinutes(fromTz, new Date(guessUtc));
+  const refined = guessUtc - off1 * 60000;
+  const off2 = getTimeZoneOffsetMinutes(fromTz, new Date(refined));
+  return guessUtc - off2 * 60000;
+}
+
+/** Format a wall-clock time authored in `fromTz` for display in `toTz`. */
+export function convertWallClock(
+  dateIso: string,
+  hhmm: string,
+  fromTz: string,
+  toTz: string,
+): { date: string; hhmm: string; dayDelta: number } {
+  if (!fromTz || !toTz || fromTz === toTz) {
+    return { date: dateIso, hhmm, dayDelta: 0 };
+  }
+  const utcMs = zonedWallClockToUtcMs(dateIso, hhmmToMinutes(hhmm), fromTz);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: toTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(utcMs));
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+    const nextDate = `${get('year')}-${get('month')}-${get('day')}`;
+    const rawH = get('hour');
+    const nextHHMM = `${rawH === '24' ? '00' : rawH}:${get('minute')}`;
+    const origP = parseIsoDate(dateIso);
+    const nextP = parseIsoDate(nextDate);
+    const origDay = Date.UTC(origP.year, origP.month - 1, origP.day);
+    const nextDay = Date.UTC(nextP.year, nextP.month - 1, nextP.day);
+    const dayDelta = Math.round((nextDay - origDay) / (24 * 60 * 60 * 1000));
+    return { date: nextDate, hhmm: nextHHMM, dayDelta };
+  } catch {
+    return { date: dateIso, hhmm, dayDelta: 0 };
+  }
+}
+
+export function formatTimeZoneShort(tz: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      timeZoneName: 'short',
+    }).formatToParts(new Date());
+    const abbr = parts.find((p) => p.type === 'timeZoneName')?.value;
+    const city = tz.split('/').pop()?.replace(/_/g, ' ') ?? tz;
+    return abbr ? `${city} (${abbr})` : city;
+  } catch {
+    return tz;
+  }
+}
+
+export function formatCustomSlotLabel(
+  slot: CustomSlotOption,
+  locale: Locale = 'ja',
+  fromTz?: string,
+  displayTz?: string,
+): string {
+  const sep = formatRangeSeparator(locale);
+  let dateStr = formatDateShortJa(slot.date, locale);
+  let timeStr = '';
+  if (slot.start && slot.end) {
+    if (fromTz && displayTz && fromTz !== displayTz) {
+      const s = convertWallClock(slot.date, slot.start, fromTz, displayTz);
+      const e = convertWallClock(slot.date, slot.end, fromTz, displayTz);
+      dateStr = formatDateShortJa(s.date, locale);
+      timeStr = `${s.hhmm}${sep}${e.hhmm}`;
+    } else {
+      timeStr = `${slot.start}${sep}${slot.end}`;
+    }
+  } else if (slot.start) {
+    if (fromTz && displayTz && fromTz !== displayTz) {
+      const s = convertWallClock(slot.date, slot.start, fromTz, displayTz);
+      dateStr = formatDateShortJa(s.date, locale);
+      timeStr = `${s.hhmm}${sep}`;
+    } else {
+      timeStr = `${slot.start}${sep}`;
+    }
+  }
+  const parts = [dateStr, timeStr, slot.label].filter(Boolean);
+  return parts.join(' ');
+}
 
 export interface CalendarCell {
   iso: string;
@@ -319,18 +464,24 @@ export function buildTimeRows(
 }
 
 export function makeSlotKey(
-  granularity: 'date' | 'period' | 'time',
+  granularity: 'date' | 'period' | 'time' | 'custom',
   date: string,
   rowId?: string,
 ): string {
   if (granularity === 'date') return date;
   if (granularity === 'period') return `${date}@${rowId ?? ''}`;
+  if (granularity === 'custom') return `${date}#${rowId ?? ''}`;
   return `${date}T${rowId ?? '09:00'}`;
 }
 
 export function getAllValidSlotKeys(event: PollEvent): string[] {
   if (event.granularity === 'date') {
     return event.candidateDates;
+  }
+  if (event.granularity === 'custom') {
+    return (event.timeConfig.customSlots ?? []).map((s) =>
+      makeSlotKey('custom', s.date, s.id),
+    );
   }
   const rows = buildTimeRows(event.granularity, event.timeConfig);
   const keys: string[] = [];
@@ -346,32 +497,65 @@ export function formatSlotKeyJa(
   event: PollEvent,
   slotKey: string,
   locale: Locale = 'ja',
+  displayTimeZone?: string,
 ): string {
   const sep = formatRangeSeparator(locale);
+  const fromTz = event.timeZone || 'Asia/Tokyo';
+  const toTz = displayTimeZone || fromTz;
+
   if (event.granularity === 'date') {
     return formatDateJa(slotKey, locale);
+  }
+  if (event.granularity === 'custom') {
+    const [date, cid] = slotKey.split('#');
+    const slot = event.timeConfig.customSlots?.find(
+      (s) => s.id === cid && s.date === date,
+    );
+    if (slot) {
+      return formatCustomSlotLabel(slot, locale, fromTz, toTz);
+    }
+    return formatDateJa(date, locale);
   }
   if (event.granularity === 'period') {
     const [date, pid] = slotKey.split('@');
     const period = event.timeConfig.periods.find((p) => p.id === pid);
+    let shownDate = date;
+    let timeText = period?.start && period?.end ? `${period.start}–${period.end}` : '';
+    if (period?.start && period?.end && fromTz !== toTz) {
+      const s = convertWallClock(date, period.start, fromTz, toTz);
+      const e = convertWallClock(date, period.end, fromTz, toTz);
+      shownDate = s.date;
+      timeText = `${s.hhmm}–${e.hhmm}`;
+    }
     const suffix = period
-      ? period.start && period.end
+      ? timeText
         ? locale === 'ja' || locale === 'zh' || locale === 'zh-TW'
-          ? `${period.label}（${period.start}–${period.end}）`
-          : `${period.label} (${period.start}–${period.end})`
+          ? `${period.label}（${timeText}）`
+          : `${period.label} (${timeText})`
         : period.label
       : pid;
-    return `${formatDateJa(date, locale)} ${suffix}`;
+    return `${formatDateJa(shownDate, locale)} ${suffix}`;
   }
   // time mode: either "YYYY-MM-DDTHH:MM" or merged "YYYY-MM-DDTHH:MM~HH:MM"
   const [date, timePart = ''] = slotKey.split('T');
   if (timePart.includes('~')) {
     const [s, e] = timePart.split('~');
+    if (fromTz !== toTz) {
+      const cs = convertWallClock(date, s, fromTz, toTz);
+      const ce = convertWallClock(date, e, fromTz, toTz);
+      return `${formatDateJa(cs.date, locale)} ${cs.hhmm}${sep}${ce.hhmm}`;
+    }
     return `${formatDateJa(date, locale)} ${s}${sep}${e}`;
   }
   const startMin = hhmmToMinutes(timePart);
   const endMin = startMin + event.timeConfig.stepMinutes;
-  return `${formatDateJa(date, locale)} ${timePart}${sep}${minutesToHHMM(endMin)}`;
+  const endStr = minutesToHHMM(endMin);
+  if (fromTz !== toTz) {
+    const cs = convertWallClock(date, timePart, fromTz, toTz);
+    const ce = convertWallClock(date, endStr, fromTz, toTz);
+    return `${formatDateJa(cs.date, locale)} ${cs.hhmm}${sep}${ce.hhmm}`;
+  }
+  return `${formatDateJa(date, locale)} ${timePart}${sep}${endStr}`;
 }
 
 export function computeSlotAggregates(
@@ -429,9 +613,12 @@ export function getTopCandidateBlocks(
   event: PollEvent,
   limit = 5,
   locale: Locale = 'ja',
+  displayTimeZone?: string,
 ): CandidateBlock[] {
   const aggMap = computeSlotAggregates(event);
   const sep = formatRangeSeparator(locale);
+  const fromTz = event.timeZone || 'Asia/Tokyo';
+  const toTz = displayTimeZone || fromTz;
 
   if (event.granularity === 'date') {
     return Array.from(aggMap.values())
@@ -456,6 +643,37 @@ export function getTopCandidateBlocks(
       }));
   }
 
+  if (event.granularity === 'custom') {
+    return Array.from(aggMap.values())
+      .filter((d) => d.totalAvailable > 0)
+      .sort((a, b) => {
+        if (b.okCount !== a.okCount) return b.okCount - a.okCount;
+        if (b.totalAvailable !== a.totalAvailable) return b.totalAvailable - a.totalAvailable;
+        return a.key.localeCompare(b.key);
+      })
+      .slice(0, limit)
+      .map((d) => {
+        const [date, cid] = d.key.split('#');
+        const slot = event.timeConfig.customSlots?.find(
+          (s) => s.id === cid && s.date === date,
+        );
+        return {
+          id: d.key,
+          date: d.date,
+          slotKeys: [d.key],
+          label: slot
+            ? formatCustomSlotLabel(slot, locale, fromTz, toTz)
+            : formatDateShortJa(d.date, locale),
+          ok: d.ok,
+          maybe: d.maybe,
+          okCount: d.okCount,
+          maybeCount: d.maybeCount,
+          totalAvailable: d.totalAvailable,
+          score: d.score,
+        };
+      });
+  }
+
   if (event.granularity === 'period') {
     return Array.from(aggMap.values())
       .filter((d) => d.totalAvailable > 0)
@@ -469,12 +687,20 @@ export function getTopCandidateBlocks(
         const [, pid] = d.key.split('@');
         const period = event.timeConfig.periods.find((p) => p.id === pid);
         const pLabel = period ? period.label : pid;
+        let dateStr = formatDateShortJa(d.date, locale);
+        let shortTime = period?.start && period?.end ? `${period.start}–${period.end}` : pLabel;
+        if (period?.start && period?.end && fromTz !== toTz) {
+          const cs = convertWallClock(d.date, period.start, fromTz, toTz);
+          const ce = convertWallClock(d.date, period.end, fromTz, toTz);
+          dateStr = formatDateShortJa(cs.date, locale);
+          shortTime = `${cs.hhmm}–${ce.hhmm}`;
+        }
         return {
           id: d.key,
           date: d.date,
           slotKeys: [d.key],
-          label: `${formatDateShortJa(d.date, locale)} ${pLabel}`,
-          shortTimeLabel: period?.start && period?.end ? `${period.start}–${period.end}` : pLabel,
+          label: `${dateStr} ${pLabel}`,
+          shortTimeLabel: shortTime,
           startMinute: period?.start ? hhmmToMinutes(period.start) : undefined,
           endMinute: period?.end ? hhmmToMinutes(period.end) : undefined,
           ok: d.ok,
@@ -506,12 +732,20 @@ export function getTopCandidateBlocks(
       const endStr = minutesToHHMM(run.endMin);
       const id =
         run.keys.length === 1 ? run.keys[0] : `${date}T${startStr}~${endStr}`;
+      let displayDate = formatDateShortJa(date, locale);
+      let displayRange = `${startStr}${sep}${endStr}`;
+      if (fromTz !== toTz) {
+        const cs = convertWallClock(date, startStr, fromTz, toTz);
+        const ce = convertWallClock(date, endStr, fromTz, toTz);
+        displayDate = formatDateShortJa(cs.date, locale);
+        displayRange = `${cs.hhmm}${sep}${ce.hhmm}`;
+      }
       blocks.push({
         id,
         date,
         slotKeys: run.keys,
-        label: `${formatDateShortJa(date, locale)} ${startStr}${sep}${endStr}`,
-        shortTimeLabel: `${startStr}${sep}${endStr}`,
+        label: `${displayDate} ${displayRange}`,
+        shortTimeLabel: displayRange,
         startMinute: run.startMin,
         endMinute: run.endMin,
         ok: run.agg.ok,
@@ -580,7 +814,16 @@ function parseCalendarRange(
   let startMin: number | undefined;
   let endMin: number | undefined;
 
-  if (event.granularity === 'period') {
+  if (event.granularity === 'custom') {
+    const [, cid] = slotKey.split('#');
+    const slot = event.timeConfig.customSlots?.find(
+      (s) => s.id === cid && s.date === date,
+    );
+    if (slot?.start) {
+      startMin = hhmmToMinutes(slot.start);
+      endMin = slot.end ? hhmmToMinutes(slot.end) : Math.min(24 * 60, startMin + 60);
+    }
+  } else if (event.granularity === 'period') {
     const [, pid] = slotKey.split('@');
     const p = event.timeConfig.periods.find((item) => item.id === pid);
     if (p?.start && p?.end) {
@@ -616,18 +859,20 @@ function parseCalendarRange(
 
 export function buildGoogleCalendarUrl(event: PollEvent, slotKey: string): string {
   const range = parseCalendarRange(event, slotKey);
+  const tz = event.timeZone || 'Asia/Tokyo';
   const params = new URLSearchParams({
     action: 'TEMPLATE',
     text: event.title,
     dates: `${range.start}/${range.end}`,
     details: event.description,
-    ctz: 'Asia/Tokyo',
+    ctz: tz,
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
 export function downloadIcsFile(event: PollEvent, slotKey: string): void {
   const range = parseCalendarRange(event, slotKey);
+  const tz = event.timeZone || 'Asia/Tokyo';
   const uid = `${range.fileTag}-${Math.random().toString(36).slice(2, 8)}@norn.lingmulongtai.dev`;
   const esc = (s: string) =>
     s
@@ -639,8 +884,8 @@ export function downloadIcsFile(event: PollEvent, slotKey: string): void {
   const dtLines = range.allDay
     ? [`DTSTART;VALUE=DATE:${range.start}`, `DTEND;VALUE=DATE:${range.end}`]
     : [
-        `DTSTART;TZID=Asia/Tokyo:${range.start}`,
-        `DTEND;TZID=Asia/Tokyo:${range.end}`,
+        `DTSTART;TZID=${tz}:${range.start}`,
+        `DTEND;TZID=${tz}:${range.end}`,
       ];
 
   const ics = [
@@ -686,13 +931,27 @@ export function formatDeadlineShortJa(raw: string, locale: Locale = 'ja'): strin
 export function isEventClosed(event: PollEvent): boolean {
   if (event.closed) return true;
   if (!event.deadline) return false;
-  const now = new Date();
-  if (event.deadline.length >= 16 && event.deadline[10] === 'T') {
-    const { year, month, day } = parseIsoDate(event.deadline);
-    const [hh, mm] = event.deadline.slice(11, 16).split(':').map(Number);
-    const limit = new Date(year, month - 1, day, hh || 0, mm || 0, 59, 999);
-    return now.getTime() > limit.getTime();
+  const tz = event.timeZone || 'Asia/Tokyo';
+  try {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+    const curDate = `${get('year')}-${get('month')}-${get('day')}`;
+    const rawH = get('hour');
+    const curDT = `${curDate}T${rawH === '24' ? '00' : rawH}:${get('minute')}`;
+    if (event.deadline.length >= 16 && event.deadline[10] === 'T') {
+      return curDT > event.deadline.slice(0, 16);
+    }
+    return curDate > event.deadline.slice(0, 10);
+  } catch {
+    return false;
   }
-  const todayIso = toIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
-  return todayIso > event.deadline;
 }
