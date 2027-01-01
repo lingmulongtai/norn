@@ -146,7 +146,7 @@ export function QrShareDialog({
         {/* Crisp QR card (always white card so scanners read reliably in dark mode too) */}
         <div className="mt-4 flex flex-col items-center rounded-2xl border border-[var(--hairline)] bg-[#f4f5f2] p-5">
           <div
-            className="overflow-hidden rounded-2xl bg-[#fefffd] p-3 shadow-sm"
+            className="overflow-hidden rounded-2xl bg-white p-3 shadow-sm"
             dangerouslySetInnerHTML={{ __html: qrSvg }}
           />
           <p className="mt-3 max-w-full truncate text-[11.5px] text-[#5e605c] tabular-nums">

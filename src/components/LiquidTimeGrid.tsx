@@ -540,7 +540,7 @@ export function LiquidTimeGrid({
                       title={canBulk ? t('grid.bulkColTitle') : undefined}
                       onClick={() => toggleColumn(iso)}
                       className={`focus-ring relative rounded-lg py-1 pb-2 text-center transition-colors ${
-                        canBulk ? 'cursor-pointer hover:bg-[#ebedea]/70' : 'cursor-default'
+                        canBulk ? 'cursor-pointer hover:bg-[var(--surface-chip)]' : 'cursor-default'
                       }`}
                     >
                       <div className="text-[12px] font-medium text-[#17161b] tabular-nums sm:text-[13px]">
@@ -575,7 +575,7 @@ export function LiquidTimeGrid({
                       title={canBulk ? t('grid.bulkRowTitle') : undefined}
                       onClick={() => toggleRow(tr.id)}
                       className={`focus-ring flex flex-col justify-center rounded-lg px-1 text-right transition-colors ${rowHeightClass} ${
-                        canBulk ? 'cursor-pointer hover:bg-[#ebedea]/70' : 'cursor-default'
+                        canBulk ? 'cursor-pointer hover:bg-[var(--surface-chip)]' : 'cursor-default'
                       }`}
                     >
                       <span
@@ -655,7 +655,7 @@ export function LiquidTimeGrid({
                           }}
                           className="p-[2px]"
                         >
-                          <div className="flex h-full w-full items-center justify-center rounded-[9px] bg-[#f4ebe7]/50">
+                          <div className="flex h-full w-full items-center justify-center rounded-[9px] bg-[var(--busy-buf-bg)]">
                             {bufferMinutes > 0 && (
                               <span className="text-[9.5px] font-normal text-[#b17e6b] tabular-nums">
                                 {t('grid.bufferTag', { mins: bufferMinutes })}
@@ -772,7 +772,7 @@ export function LiquidTimeGrid({
                             belowHighlighted
                               ? 'bottom-0'
                               : 'bottom-[4px] rounded-b-[10px] border-b-[1.5px]'
-                          } ${isDark ? 'border-[#fefffd]/70' : 'border-[#17161b]/35'}`}
+                          } ${isDark ? 'border-[var(--ink-inverse)] opacity-70' : 'border-[var(--ink-muted)]'}`}
                         />
                       )}
 
@@ -798,7 +798,7 @@ export function LiquidTimeGrid({
                       {label && (
                         <span
                           className={`text-[11px] leading-none font-medium tabular-nums transition-colors duration-150 ${
-                            isDark ? 'text-[#fefffd]/90' : 'text-[#444642]'
+                            isDark ? 'text-[var(--ink-inverse)] opacity-90' : 'text-[var(--ink-secondary)]'
                           }`}
                         >
                           {label}

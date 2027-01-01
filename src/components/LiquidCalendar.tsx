@@ -583,7 +583,7 @@ export function LiquidCalendar({
                   <span
                     aria-hidden="true"
                     className={`pointer-events-none absolute inset-[5px] rounded-[15px] ring-[1.5px] ring-inset ${
-                      isDark ? 'ring-[#fefffd]/65' : 'ring-[#17161b]/30'
+                      isDark ? 'ring-[var(--ink-inverse)] opacity-65' : 'ring-[var(--ink)] opacity-30'
                     }`}
                   />
                 )}
@@ -608,7 +608,7 @@ export function LiquidCalendar({
                 {!isDeadline && info.subLabel && (
                   <span
                     className={`relative z-10 mt-0.5 text-[10px] leading-none font-medium tabular-nums transition-colors duration-150 ${
-                      isDark ? 'text-[#fefffd]/75' : 'text-[#484a46]'
+                      isDark ? 'text-[var(--ink-inverse)] opacity-75' : 'text-[var(--ink-secondary)]'
                     }`}
                   >
                     {info.subLabel}
@@ -628,7 +628,7 @@ export function LiquidCalendar({
                 {!isDeadline && !info.subLabel && !busyEvents && isCandidateHint && (
                   <span
                     aria-hidden="true"
-                    className="relative z-10 mt-1 h-1 w-1 rounded-full bg-[#17161b]/25"
+                    className="relative z-10 mt-1 h-1 w-1 rounded-full bg-[var(--ink-faint)]"
                   />
                 )}
 

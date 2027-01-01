@@ -195,13 +195,13 @@ export function CustomSlotsGrid({
                   } ${
                     mode === 'answer' || focusedRespondentMarks
                       ? markVal === 'ok'
-                        ? 'border-transparent bg-[#17161b] text-[#fefffd]'
+                        ? 'border-transparent bg-[var(--ink)] text-[var(--ink-inverse)]'
                         : markVal === 'maybe'
-                          ? 'border-transparent bg-[#d8dcd5] text-[#17161b]'
-                          : 'border-[var(--hairline)] bg-[#f4f5f2]/65 text-[#17161b] hover:bg-[#ebedea]'
+                          ? 'border-transparent bg-[var(--maybe-liquid)] text-[var(--ink)]'
+                          : 'border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-chip)]'
                       : isInspected
-                        ? 'border-[#17161b]/45 bg-[#ebedea]'
-                        : 'border-[var(--hairline)] bg-[#f4f5f2]/55 hover:bg-[#ebedea]/75'
+                        ? 'border-[var(--ink-muted)] bg-[var(--surface-chip)]'
+                        : 'border-[var(--hairline)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-chip)]'
                   }`}
                 >
                   <div className="relative z-10 flex items-center justify-between gap-3">
@@ -247,8 +247,8 @@ export function CustomSlotsGrid({
                           onClick={() => toggleSlot(key, markVal === 'ok' ? null : 'ok')}
                           className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[13px] font-semibold transition-colors ${
                             markVal === 'ok'
-                              ? 'bg-[#fefffd] text-[#17161b]'
-                              : 'bg-[#fefffd]/80 text-[#17161b] ring-1 ring-[var(--hairline-strong)] hover:bg-[#17161b] hover:text-[#fefffd]'
+                              ? 'bg-[var(--ink-inverse)] text-[var(--ink)]'
+                              : 'bg-[var(--card-bg)] text-[var(--ink)] ring-1 ring-[var(--hairline-strong)] hover:bg-[var(--ink)] hover:text-[var(--ink-inverse)]'
                           }`}
                         >
                           ○
@@ -261,8 +261,8 @@ export function CustomSlotsGrid({
                             }
                             className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[13px] font-semibold transition-colors ${
                               markVal === 'maybe'
-                                ? 'bg-[#17161b] text-[#fefffd]'
-                                : 'bg-[#fefffd]/80 text-[#5e605c] ring-1 ring-[var(--hairline-strong)] hover:bg-[#d8dcd5] hover:text-[#17161b]'
+                                ? 'bg-[var(--ink)] text-[var(--ink-inverse)]'
+                                : 'bg-[var(--card-bg)] text-[var(--ink-secondary)] ring-1 ring-[var(--hairline-strong)] hover:bg-[var(--maybe-liquid)] hover:text-[var(--ink)]'
                             }`}
                           >
                             △
@@ -288,7 +288,7 @@ export function CustomSlotsGrid({
                   </div>
 
                   {mode === 'heatmap' && !focusedRespondentMarks && totalRespondents > 0 && (
-                    <div className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[#17161b]/10">
+                    <div className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--hairline-strong)]">
                       <div
                         className="h-full bg-[#17161b] transition-[width] duration-200"
                         style={{ width: `${pctOk}%` }}

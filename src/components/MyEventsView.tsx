@@ -404,7 +404,7 @@ export function MyEventsView({
                           : t('home.noResponses')}
                       </span>
                       {mine?.name && (
-                        <span className="rounded-full border border-[var(--hairline-strong)] bg-[#fefffd]/70 px-2.5 py-0.5 text-[11.5px] text-[#5e605c]">
+                        <span className="rounded-full border border-[var(--hairline-strong)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11.5px] text-[var(--ink-secondary)]">
                           {t('home.answeredAs', { name: mine.name })}
                         </span>
                       )}

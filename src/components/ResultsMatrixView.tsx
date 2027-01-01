@@ -172,8 +172,8 @@ export function ResultsMatrixView({
                           : isSelected
                             ? 'bg-[#ebedea]'
                             : isBest
-                              ? 'bg-[#f4f5f2]'
-                              : 'hover:bg-[#f4f5f2]/70'
+                              ? 'bg-[var(--surface-subtle)]'
+                              : 'hover:bg-[var(--surface-subtle)]'
                       }`}
                     >
                       <td className="sticky left-0 z-10 bg-inherit px-3 py-2 font-medium whitespace-nowrap text-[#17161b] tabular-nums">

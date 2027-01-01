@@ -90,8 +90,8 @@ export function CoverPicker({ value, onChange, onToast }: CoverPickerProps) {
           aria-pressed={!value}
           className={`focus-ring relative flex aspect-[4/3] cursor-pointer items-center justify-center rounded-xl border text-[10.5px] font-medium transition-all ${
             !value
-              ? 'border-[#17161b] bg-[#f4f5f2] text-[#17161b] ring-2 ring-[#17161b]/20'
-              : 'border-[var(--hairline-strong)] bg-[#f4f5f2]/60 text-[#8a8d87] hover:text-[#17161b]'
+              ? 'border-[var(--ink)] bg-[var(--surface-subtle)] text-[var(--ink)] ring-2 ring-[var(--hairline-strong)]'
+              : 'border-[var(--hairline-strong)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
           <span>{t('cover.none')}</span>
@@ -110,8 +110,8 @@ export function CoverPicker({ value, onChange, onToast }: CoverPickerProps) {
               style={{ background: preset.cssBackground }}
               className={`focus-ring relative aspect-[4/3] cursor-pointer overflow-hidden rounded-xl border transition-all ${
                 active
-                  ? 'border-[#17161b] ring-2 ring-[#17161b]/30'
-                  : 'border-black/[0.08] hover:scale-[1.03]'
+                  ? 'border-[var(--ink)] ring-2 ring-[var(--hairline-strong)]'
+                  : 'border-[var(--hairline)] hover:scale-[1.03]'
               }`}
             >
               {active && (

@@ -482,7 +482,7 @@ export function PrivacyPolicyView({ onBack }: LegalPageProps) {
             </li>
           </ul>
           {/* Official English disclosure always retained verbatim for Google API verification */}
-          <div className="mt-3 rounded-2xl border border-black/[0.06] bg-[#f7f8f5] p-4 text-[12.5px] leading-relaxed text-[#484a46]">
+          <div className="mt-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
             <p className="font-semibold text-[#17161b]">
               Google API Services User Data Policy (Limited Use Disclosure)
             </p>

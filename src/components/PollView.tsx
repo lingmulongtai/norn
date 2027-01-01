@@ -855,7 +855,7 @@ export function PollView({
     <main className="mx-auto w-full max-w-[1060px] px-4 pb-16 sm:px-8">
       {/* Newly created share banner */}
       {justCreated && (
-        <div className="animate-gentle-in mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--hairline-strong)] bg-[#fefffd]/92 px-4 py-3 backdrop-blur-md">
+        <div className="animate-gentle-in mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--hairline-strong)] bg-[var(--card-bg)] px-4 py-3 shadow-sm">
           <div className="text-[13.5px] text-[#17161b]">
             <span className="font-semibold">{t('poll.createdBannerLead')}</span>
             <span className="ml-1.5 text-[#5e605c]">{t('poll.createdBannerSub')}</span>
@@ -1359,7 +1359,7 @@ export function PollView({
                   onClick={() =>
                     void copyPlainText(decisionAnnouncement, t('poll.toastCopiedAnnouncement'))
                   }
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#fefffd]/80 px-2.5 py-1 text-[11.5px] font-medium text-[#17161b] transition-colors hover:bg-[#fefffd]"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--card-bg)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink)] transition-colors hover:opacity-85"
                 >
                   <Copy className="h-3 w-3" strokeWidth={1.75} />
                   <span>{t('poll.copyAnnouncementBtn')}</span>
@@ -1694,7 +1694,7 @@ export function PollView({
                             {isMine && (
                               <span
                                 className={`text-[10px] ${
-                                  active ? 'text-[#fefffd]/70' : 'text-[#8a8d87]'
+                                  active ? 'text-[var(--ink-inverse)] opacity-70' : 'text-[var(--ink-muted)]'
                                 }`}
                               >
                                 {t('poll.meBadge')}
@@ -1884,7 +1884,7 @@ export function PollView({
                               )}
                             </span>
                           </div>
-                          <div className="flex h-1 w-full overflow-hidden rounded-full bg-[#17161b]/10">
+                          <div className="flex h-1 w-full overflow-hidden rounded-full bg-[var(--hairline-strong)]">
                             <div
                               className="h-full bg-[#17161b] transition-[width] duration-200"
                               style={{ width: `${pctOk}%` }}

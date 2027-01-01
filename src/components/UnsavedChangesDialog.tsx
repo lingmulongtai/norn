@@ -70,18 +70,18 @@ export function UnsavedChangesDialog({
       onClick={(e) => {
         if (e.target === e.currentTarget) onStay();
       }}
-      className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#17161b]/24 px-4 backdrop-blur-[6px]"
+      className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/38 px-4 backdrop-blur-[8px]"
     >
-      <div className="animate-dialog-in w-full max-w-[368px] rounded-[24px] border border-black/[0.08] bg-[#fefffd]/96 p-6 shadow-[0_24px_60px_rgba(23,22,27,0.18)]">
+      <div className="animate-dialog-in w-full max-w-[368px] rounded-[24px] border border-[var(--hairline-strong)] bg-[var(--card-bg)] p-6 shadow-[0_24px_60px_rgba(0,0,0,0.28)]">
         <h2
           id="unsaved-dialog-title"
-          className="text-[17px] font-semibold tracking-[-0.02em] text-[#17161b]"
+          className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)]"
         >
           {title}
         </h2>
         <p
           id="unsaved-dialog-desc"
-          className="mt-2 text-[13.5px] leading-relaxed text-[#5e605c]"
+          className="mt-2 text-[13.5px] leading-relaxed text-[var(--ink-secondary)]"
         >
           {body}
         </p>
@@ -106,7 +106,7 @@ export function UnsavedChangesDialog({
             tint="#cf3e36"
             style={
               {
-                color: '#fefffd',
+                color: '#ffffff',
                 '--lg-button-height': '38px',
                 '--lg-button-padding': '15px',
               } as React.CSSProperties
