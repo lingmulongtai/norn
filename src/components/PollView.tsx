@@ -2,8 +2,6 @@ import { refreshGlass } from '@glass-hq/liquid-glass';
 import {
   GlassButton,
   GlassGroup,
-  GlassSegmented,
-  GlassSegmentedItem,
 } from '@glass-hq/liquid-glass/react';
 import {
   CalendarPlus,
@@ -70,6 +68,7 @@ import { useTheme } from '../lib/theme';
 import type { Availability, CandidateBlock, PollEvent, PollResponse } from '../types';
 import { CalendarImportPanel } from './CalendarImportPanel';
 import { CustomSlotsGrid } from './CustomSlotsGrid';
+import { GooeyTabItem, GooeyTabs } from './gooey';
 import { LiquidCalendar, type HeatmapFilter } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 import { QrShareDialog } from './QrShareDialog';
@@ -1055,43 +1054,45 @@ export function PollView({
               </div>
             )}
           <div className="mb-3 flex flex-col gap-2 sm:mb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-1">
-            <GlassSegmented
+            <GooeyTabs
               glass
               kind="tabs"
+              size="lg"
               aria-label={t('poll.modeSwitchAria')}
               value={viewMode}
               onValueChange={(v) => onViewModeChange(v as 'answer' | 'results')}
               className="w-full sm:w-auto"
             >
-              <GlassSegmentedItem value="answer">
+              <GooeyTabItem value="answer">
                 {editingResponseId ? t('poll.tabEditAnswer') : t('poll.tabAnswer')}
-              </GlassSegmentedItem>
-              <GlassSegmentedItem value="results">
+              </GooeyTabItem>
+              <GooeyTabItem value="results">
                 <span>{t('poll.tabResults')}</span>
-                <span className="ml-1 text-[12px] opacity-60 tabular-nums">
+                <span className="ml-0.5 text-[12px] opacity-65 tabular-nums">
                   {event.responseCount}
                 </span>
-              </GlassSegmentedItem>
-            </GlassSegmented>
+              </GooeyTabItem>
+            </GooeyTabs>
 
             {viewMode === 'answer' ? (
               event.allowMaybe ? (
-                <GlassSegmented
+                <GooeyTabs
                   glass
+                  size="lg"
                   aria-label={t('poll.brushAria')}
                   value={brush}
                   onValueChange={(v) => setBrush(v as Availability)}
                   className="w-full sm:w-auto"
                 >
-                  <GlassSegmentedItem value="ok">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
+                  <GooeyTabItem value="ok">
+                    <span className="h-2.5 w-2.5 rounded-full bg-current" />
                     <span>{t('poll.brushOk')}</span>
-                  </GlassSegmentedItem>
-                  <GlassSegmentedItem value="maybe">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#b8bdb5]" />
+                  </GooeyTabItem>
+                  <GooeyTabItem value="maybe">
+                    <span className="h-2.5 w-2.5 rounded-full border-[1.8px] border-current opacity-80" />
                     <span>{t('poll.brushMaybe')}</span>
-                  </GlassSegmentedItem>
-                </GlassSegmented>
+                  </GooeyTabItem>
+                </GooeyTabs>
               ) : (
                 <span className="cover-caption-pill hidden text-[12px] text-[#8a8d87] sm:inline">
                   {t('poll.okOnlyNotice')}
@@ -1100,8 +1101,9 @@ export function PollView({
             ) : !event.resultsRestricted ? (
               <div className="flex w-full items-center justify-between gap-2 sm:w-auto">
                 {resultsDisplay === 'visual' && (
-                  <GlassSegmented
+                  <GooeyTabs
                     glass
+                    size="md"
                     aria-label={t('poll.filterAria')}
                     value={pinnedMemberId ? 'all' : heatmapFilter}
                     onValueChange={(key) => {
@@ -1110,33 +1112,34 @@ export function PollView({
                     }}
                     className="flex-1 sm:flex-none"
                   >
-                    <GlassSegmentedItem value="all">{t('poll.filterAll')}</GlassSegmentedItem>
-                    <GlassSegmentedItem value="majority">
+                    <GooeyTabItem value="all">{t('poll.filterAll')}</GooeyTabItem>
+                    <GooeyTabItem value="majority">
                       {t('poll.filterMajority')}
-                    </GlassSegmentedItem>
-                    <GlassSegmentedItem value="best">{t('poll.filterBest')}</GlassSegmentedItem>
-                  </GlassSegmented>
+                    </GooeyTabItem>
+                    <GooeyTabItem value="best">{t('poll.filterBest')}</GooeyTabItem>
+                  </GooeyTabs>
                 )}
-                <GlassSegmented
+                <GooeyTabs
                   glass
+                  size="md"
                   aria-label={t('matrix.viewSwitchAria')}
                   value={resultsDisplay}
                   onValueChange={(v) => setResultsDisplay(v as 'visual' | 'matrix')}
                   className={resultsDisplay === 'matrix' ? 'w-full sm:w-auto' : 'shrink-0'}
                 >
-                  <GlassSegmentedItem value="visual">
+                  <GooeyTabItem value="visual">
                     <Grid2x2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                     {resultsDisplay === 'matrix' && (
                       <span className="sm:hidden">{t('poll.viewVisualShort')}</span>
                     )}
-                  </GlassSegmentedItem>
-                  <GlassSegmentedItem value="matrix">
+                  </GooeyTabItem>
+                  <GooeyTabItem value="matrix">
                     <Table2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                     {resultsDisplay === 'matrix' && (
                       <span className="sm:hidden">{t('poll.viewMatrixShort')}</span>
                     )}
-                  </GlassSegmentedItem>
-                </GlassSegmented>
+                  </GooeyTabItem>
+                </GooeyTabs>
               </div>
             ) : null}
           </div>

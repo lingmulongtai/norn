@@ -1,8 +1,4 @@
-import {
-  GlassButton,
-  GlassSegmented,
-  GlassSegmentedItem,
-} from '@glass-hq/liquid-glass/react';
+import { GlassButton } from '@glass-hq/liquid-glass/react';
 import {
   Check,
   Image as ImageIcon,
@@ -26,6 +22,7 @@ import {
 } from '../lib/covers';
 import { useI18n } from '../lib/i18n';
 import type { CoverCredit } from '../types';
+import { GooeyTabItem, GooeyTabs } from './gooey';
 
 type PickerTab = 'preset' | 'search' | 'upload';
 
@@ -186,16 +183,17 @@ export function CoverPicker({ value, credit, onChange, onToast }: CoverPickerPro
       </p>
 
       {/* Source Tabs: Presets | Search Photos | Upload */}
-      <GlassSegmented
+      <GooeyTabs
+        size="md"
         aria-label={t('cover.tabAria')}
         value={tab}
         onValueChange={(v) => setTab(v as PickerTab)}
         className="w-full"
       >
-        <GlassSegmentedItem value="preset">{t('cover.tabPreset')}</GlassSegmentedItem>
-        <GlassSegmentedItem value="search">{t('cover.tabSearch')}</GlassSegmentedItem>
-        <GlassSegmentedItem value="upload">{t('cover.tabUpload')}</GlassSegmentedItem>
-      </GlassSegmented>
+        <GooeyTabItem value="preset">{t('cover.tabPreset')}</GooeyTabItem>
+        <GooeyTabItem value="search">{t('cover.tabSearch')}</GooeyTabItem>
+        <GooeyTabItem value="upload">{t('cover.tabUpload')}</GooeyTabItem>
+      </GooeyTabs>
 
       {/* Tab 1: Curated Preset Swatches */}
       {tab === 'preset' && (

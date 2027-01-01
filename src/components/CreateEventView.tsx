@@ -2,8 +2,6 @@ import { refreshGlass } from '@glass-hq/liquid-glass';
 import {
   GlassButton,
   GlassGroup,
-  GlassSegmented,
-  GlassSegmentedItem,
   GlassSwitch,
 } from '@glass-hq/liquid-glass/react';
 import {
@@ -56,6 +54,7 @@ import { CalendarImportPanel } from './CalendarImportPanel';
 import { CoverPicker } from './CoverPicker';
 import { CustomSlotsGrid } from './CustomSlotsGrid';
 import { GlassTimePicker } from './GlassTimePicker';
+import { GooeyTabItem, GooeyTabs } from './gooey';
 import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 
@@ -768,17 +767,18 @@ export function CreateEventView({
                   {t('create.dateModeHint')}
                 </span>
               ) : (
-                <GlassSegmented
+                <GooeyTabs
                   glass
                   kind="tabs"
+                  size="lg"
                   aria-label={t('create.stepAria')}
                   value={leftTab}
                   onValueChange={(v) => setLeftTab(v as 'dates' | 'preview')}
                   className="w-full sm:w-auto"
                 >
-                  <GlassSegmentedItem value="dates">{t('create.stepDates')}</GlassSegmentedItem>
-                  <GlassSegmentedItem value="preview">{t('create.stepPreview')}</GlassSegmentedItem>
-                </GlassSegmented>
+                  <GooeyTabItem value="dates">{t('create.stepDates')}</GooeyTabItem>
+                  <GooeyTabItem value="preview">{t('create.stepPreview')}</GooeyTabItem>
+                </GooeyTabs>
               )}
 
               {leftTab === 'dates' && !pickingDeadline && (
@@ -1010,7 +1010,8 @@ export function CreateEventView({
                 )}
               </div>
               <div className={granularityLocked ? 'pointer-events-none opacity-55' : ''}>
-                <GlassSegmented
+                <GooeyTabs
+                  size="md"
                   aria-label={t('create.granularityLabel')}
                   value={granularity}
                   onValueChange={(v) => {
@@ -1018,19 +1019,19 @@ export function CreateEventView({
                   }}
                   className="w-full"
                 >
-                  <GlassSegmentedItem value="date">
+                  <GooeyTabItem value="date">
                     {t('common.granularity.date')}
-                  </GlassSegmentedItem>
-                  <GlassSegmentedItem value="period">
+                  </GooeyTabItem>
+                  <GooeyTabItem value="period">
                     {t('common.granularity.period')}
-                  </GlassSegmentedItem>
-                  <GlassSegmentedItem value="time">
+                  </GooeyTabItem>
+                  <GooeyTabItem value="time">
                     {t('common.granularity.time')}
-                  </GlassSegmentedItem>
-                  <GlassSegmentedItem value="custom">
+                  </GooeyTabItem>
+                  <GooeyTabItem value="custom">
                     {t('common.granularity.custom')}
-                  </GlassSegmentedItem>
-                </GlassSegmented>
+                  </GooeyTabItem>
+                </GooeyTabs>
               </div>
             </div>
 
@@ -1071,15 +1072,16 @@ export function CreateEventView({
                   <span className="text-[13px] font-medium text-[#17161b]">
                     {t('create.stepLabel')}
                   </span>
-                  <GlassSegmented
+                  <GooeyTabs
+                    size="sm"
                     aria-label={t('create.stepLabel')}
                     value={String(stepMinutes)}
                     onValueChange={(v) => setStepMinutes(Number(v) as 30 | 60 | 120)}
                   >
-                    <GlassSegmentedItem value="30">{t('create.step30')}</GlassSegmentedItem>
-                    <GlassSegmentedItem value="60">{t('create.step60')}</GlassSegmentedItem>
-                    <GlassSegmentedItem value="120">{t('create.step120')}</GlassSegmentedItem>
-                  </GlassSegmented>
+                    <GooeyTabItem value="30">{t('create.step30')}</GooeyTabItem>
+                    <GooeyTabItem value="60">{t('create.step60')}</GooeyTabItem>
+                    <GooeyTabItem value="120">{t('create.step120')}</GooeyTabItem>
+                  </GooeyTabs>
                 </div>
               </div>
             )}

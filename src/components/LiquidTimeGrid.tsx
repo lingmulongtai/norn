@@ -1,4 +1,4 @@
-import { GlassButton, GlassSegmented, GlassSegmentedItem } from '@glass-hq/liquid-glass/react';
+import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { Hand, Move } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -21,6 +21,7 @@ import {
   LiquidMetaballCanvas,
   type CellLiquidTarget,
 } from './LiquidMetaballCanvas';
+import { GooeyTabItem, GooeyTabs } from './gooey';
 
 interface LiquidTimeGridProps {
   mode: 'answer' | 'heatmap';
@@ -494,21 +495,22 @@ export function LiquidTimeGrid({
         {/* Mobile touch-mode toggle (Scroll vs Drag-Paint) in answer mode */}
         {mode === 'answer' && !readOnly && (
           <div className="mb-3 sm:hidden">
-            <GlassSegmented
+            <GooeyTabs
+              size="sm"
               aria-label={t('grid.touchModeAria')}
               value={touchMode}
               onValueChange={(v) => setTouchMode(v as 'scroll' | 'paint')}
               className="w-full"
             >
-              <GlassSegmentedItem value="scroll">
+              <GooeyTabItem value="scroll">
                 <Move className="h-3 w-3" strokeWidth={1.85} />
                 <span>{t('grid.touchScroll')}</span>
-              </GlassSegmentedItem>
-              <GlassSegmentedItem value="paint">
+              </GooeyTabItem>
+              <GooeyTabItem value="paint">
                 <Hand className="h-3 w-3" strokeWidth={1.85} />
                 <span>{t('grid.touchPaint')}</span>
-              </GlassSegmentedItem>
-            </GlassSegmented>
+              </GooeyTabItem>
+            </GooeyTabs>
           </div>
         )}
 

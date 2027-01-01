@@ -1,14 +1,11 @@
 import { refreshGlass } from '@glass-hq/liquid-glass';
-import {
-  GlassButton,
-  GlassSegmented,
-  GlassSegmentedItem,
-} from '@glass-hq/liquid-glass/react';
+import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { Check, Copy, Share2, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
+import { GooeyTabItem, GooeyTabs } from './gooey';
 
 interface QrShareDialogProps {
   open: boolean;
@@ -129,18 +126,19 @@ export function QrShareDialog({
         </div>
 
         <div className="mt-3">
-          <GlassSegmented
+          <GooeyTabs
+            size="md"
             aria-label={t('qr.kindAria')}
             value={kind}
             onValueChange={(v) => setKind(v as 'answer' | 'results' | 'manage')}
             className="w-full"
           >
-            <GlassSegmentedItem value="answer">{t('qr.tabAnswer')}</GlassSegmentedItem>
-            <GlassSegmentedItem value="results">{t('qr.tabResults')}</GlassSegmentedItem>
+            <GooeyTabItem value="answer">{t('qr.tabAnswer')}</GooeyTabItem>
+            <GooeyTabItem value="results">{t('qr.tabResults')}</GooeyTabItem>
             {manageUrl && (
-              <GlassSegmentedItem value="manage">{t('qr.tabManage')}</GlassSegmentedItem>
+              <GooeyTabItem value="manage">{t('qr.tabManage')}</GooeyTabItem>
             )}
-          </GlassSegmented>
+          </GooeyTabs>
         </div>
 
         {/* Crisp QR card (always white card so scanners read reliably in dark mode too) */}

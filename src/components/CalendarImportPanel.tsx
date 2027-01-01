@@ -1,8 +1,6 @@
 import { refreshGlass } from '@glass-hq/liquid-glass';
 import {
   GlassButton,
-  GlassSegmented,
-  GlassSegmentedItem,
   GlassSwitch,
 } from '@glass-hq/liquid-glass/react';
 import {
@@ -31,6 +29,7 @@ import { useI18n } from '../lib/i18n';
 import { parseIcsText, type ExternalCalendarEvent } from '../lib/icsParser';
 import { useTheme } from '../lib/theme';
 import type { PollEvent } from '../types';
+import { GooeyTabItem, GooeyTabs } from './gooey';
 
 interface CalendarImportPanelProps {
   event: PollEvent;
@@ -215,19 +214,20 @@ export function CalendarImportPanel({
               open ? 'translate-y-0 opacity-100' : '-translate-y-1.5 opacity-0'
             }`}
           >
-            {/* Native @glass-hq/liquid-glass Segmented Tabs */}
+            {/* Gooey Liquid Segmented Tabs */}
             <div className="mb-3">
-              <GlassSegmented
+              <GooeyTabs
                 kind="tabs"
+                size="sm"
                 aria-label={t('cal.sourceAria')}
                 value={tab}
                 onValueChange={(v) => setTab(v as SourceTab)}
                 className="w-full"
               >
-                <GlassSegmentedItem value="ical">{t('cal.tabIcal')}</GlassSegmentedItem>
-                <GlassSegmentedItem value="file">{t('cal.tabFile')}</GlassSegmentedItem>
-                <GlassSegmentedItem value="sample">{t('cal.tabSample')}</GlassSegmentedItem>
-              </GlassSegmented>
+                <GooeyTabItem value="ical">{t('cal.tabIcal')}</GooeyTabItem>
+                <GooeyTabItem value="file">{t('cal.tabFile')}</GooeyTabItem>
+                <GooeyTabItem value="sample">{t('cal.tabSample')}</GooeyTabItem>
+              </GooeyTabs>
             </div>
 
             {tab === 'ical' && (
@@ -444,15 +444,16 @@ export function CalendarImportPanel({
                       <span className="text-[11.5px] text-[#5e605c]">
                         {t('cal.bufferLabel')}
                       </span>
-                      <GlassSegmented
+                      <GooeyTabs
+                        size="sm"
                         aria-label={t('cal.bufferLabel')}
                         value={String(bufferMinutes)}
                         onValueChange={(v) => onChangeBuffer(Number(v))}
                       >
-                        <GlassSegmentedItem value="0">{t('cal.bufferNone')}</GlassSegmentedItem>
-                        <GlassSegmentedItem value="30">{t('cal.buffer30')}</GlassSegmentedItem>
-                        <GlassSegmentedItem value="60">{t('cal.buffer60')}</GlassSegmentedItem>
-                      </GlassSegmented>
+                        <GooeyTabItem value="0">{t('cal.bufferNone')}</GooeyTabItem>
+                        <GooeyTabItem value="30">{t('cal.buffer30')}</GooeyTabItem>
+                        <GooeyTabItem value="60">{t('cal.buffer60')}</GooeyTabItem>
+                      </GooeyTabs>
                     </div>
                   )}
 
