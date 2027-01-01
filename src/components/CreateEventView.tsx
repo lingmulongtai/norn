@@ -44,6 +44,7 @@ import type { ExternalCalendarEvent } from '../lib/icsParser';
 import { useTheme } from '../lib/theme';
 import type {
   Availability,
+  CoverCredit,
   CustomSlotOption,
   PeriodOption,
   PollEvent,
@@ -63,7 +64,7 @@ interface CreateEventViewProps {
   creatorToken?: string;
   initialTemplate?: PollEvent | null;
   onClearTemplate?: () => void;
-  onCoverPreviewChange?: (cover: string | null) => void;
+  onCoverPreviewChange?: (cover: string | null, credit?: CoverCredit | null) => void;
   onCreated?: (event: PollEvent, creatorToken: string) => void;
   onUpdated?: (event: PollEvent) => void;
   onCancelEdit?: () => void;
@@ -192,9 +193,12 @@ export function CreateEventView({
     () => seed?.timeZone || getBrowserTimeZone(),
   );
 
-  // Background cover image
+  // Background cover image & optional stock photo attribution
   const [coverImage, setCoverImage] = useState<string | null>(
     () => seed?.coverImage ?? null,
+  );
+  const [coverCredit, setCoverCredit] = useState<CoverCredit | null>(
+    () => seed?.coverCredit ?? null,
   );
 
   // Privacy & Response options (linked: turning off showResults automatically hides anonymize)
@@ -243,11 +247,11 @@ export function CreateEventView({
 
   // Live preview event cover image behind the entire studio
   useEffect(() => {
-    onCoverPreviewChange?.(coverImage);
+    onCoverPreviewChange?.(coverImage, coverCredit);
     return () => {
-      onCoverPreviewChange?.(null);
+      onCoverPreviewChange?.(null, null);
     };
-  }, [coverImage, onCoverPreviewChange]);
+  }, [coverImage, coverCredit, onCoverPreviewChange]);
 
   useEffect(() => {
     if (!advancedOpen) {
@@ -309,6 +313,7 @@ export function CreateEventView({
     setTimeZone(nextSeed.timeZone || getBrowserTimeZone());
     setAllowMaybe(nextSeed.allowMaybe);
     setCoverImage(nextSeed.coverImage ?? null);
+    setCoverCredit(nextSeed.coverCredit ?? null);
     setShowResultsToParticipants((nextSeed.resultsVisibility ?? 'public') !== 'organizer_only');
     setAnonymizeResponses(nextSeed.resultsVisibility === 'anonymous');
     setAllowMultipleResponses(nextSeed.allowMultipleResponses ?? true);
@@ -409,6 +414,7 @@ export function CreateEventView({
       resultsVisibility: src?.resultsVisibility ?? 'public',
       allowMultipleResponses: src?.allowMultipleResponses ?? true,
       coverImage: src?.coverImage ?? null,
+      coverCredit: src?.coverCredit ?? null,
       passcode: '',
     });
   }, [editingEvent, initialTemplate, initialSeedTitle, initialSeedPeriods, initialSeedCustomSlots]);
@@ -431,6 +437,7 @@ export function CreateEventView({
         resultsVisibility,
         allowMultipleResponses,
         coverImage,
+        coverCredit,
         passcode: isEditMode ? '' : passcode,
       }),
     [
@@ -449,6 +456,7 @@ export function CreateEventView({
       resultsVisibility,
       allowMultipleResponses,
       coverImage,
+      coverCredit,
       isEditMode,
       passcode,
     ],
@@ -681,6 +689,7 @@ export function CreateEventView({
           resultsVisibility,
           allowMultipleResponses,
           coverImage,
+          coverCredit,
           passcode: passcode.trim() || undefined,
           creatorToken,
         });
@@ -700,6 +709,7 @@ export function CreateEventView({
           resultsVisibility,
           allowMultipleResponses,
           coverImage,
+          coverCredit,
           passcode: passcode.trim() || undefined,
         });
         onClearTemplate?.();
@@ -720,8 +730,8 @@ export function CreateEventView({
   };
 
   return (
-    <main className="mx-auto w-full max-w-[1060px] px-4 pt-1 pb-16 sm:px-8">
-      <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-10">
+    <main className="mx-auto w-full max-w-[1100px] px-4 pt-1 pb-16 sm:px-8">
+      <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-6">
         {/* Left: Double-Bezel Liquid Calendar (or Live Preview) */}
         <section ref={calendarSectionRef} className="w-full flex-1 lg:max-w-[616px]">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-1">
@@ -908,7 +918,7 @@ export function CreateEventView({
         </section>
 
         {/* Right: Apple-inspired Poll Creation / Edit Studio Form */}
-        <aside className="cover-side-panel w-full shrink-0 lg:w-[376px] lg:pt-0.5">
+        <aside className="cover-side-panel w-full shrink-0 lg:-mt-5 lg:w-[420px]">
           <div className="border-b border-[var(--hairline)] pb-4">
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#17161b]">
               {isEditMode ? t('create.headingEdit') : t('create.headingCreate')}
@@ -1312,7 +1322,11 @@ export function CreateEventView({
                     <div className="px-4 py-3.5">
                       <CoverPicker
                         value={coverImage}
-                        onChange={setCoverImage}
+                        credit={coverCredit}
+                        onChange={(nextUrl, nextCredit) => {
+                          setCoverImage(nextUrl);
+                          setCoverCredit(nextCredit ?? null);
+                        }}
                         onToast={onToast}
                       />
                     </div>

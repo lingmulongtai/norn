@@ -16,7 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
-import { getCoverPreset, isUploadedCover } from '../lib/covers';
+import { getCoverPreset, isPhotoCover, resolveRenderableCoverUrl } from '../lib/covers';
 import {
   formatCreatedDateLocalized,
   formatDateShortJa,
@@ -322,8 +322,8 @@ export function MyEventsView({
               const isDeleting = deletingId === summary.id;
               const isCopied = copiedId === summary.id;
               const coverPreset = getCoverPreset(summary.coverImage);
-              const coverUploaded = isUploadedCover(summary.coverImage);
-              const hasCardCover = Boolean(coverPreset || coverUploaded);
+              const coverPhoto = isPhotoCover(summary.coverImage);
+              const hasCardCover = Boolean(coverPreset || coverPhoto);
 
               return (
                 <article
@@ -333,10 +333,11 @@ export function MyEventsView({
                   {/* Event cover image / preset background layer with crisp right-side fade */}
                   {hasCardCover && (
                     <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0">
-                      {coverUploaded && summary.coverImage ? (
+                      {coverPhoto && summary.coverImage ? (
                         <img
-                          src={summary.coverImage}
+                          src={resolveRenderableCoverUrl(summary.coverImage)}
                           alt=""
+                          crossOrigin="anonymous"
                           className="h-full w-full object-cover object-right"
                         />
                       ) : coverPreset ? (

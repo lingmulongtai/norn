@@ -1,6 +1,6 @@
 import { refreshGlass } from '@glass-hq/liquid-glass';
 import { useEffect } from 'react';
-import { getCoverPreset, isUploadedCover } from '../lib/covers';
+import { getCoverPreset, isPhotoCover, resolveRenderableCoverUrl } from '../lib/covers';
 import { useTheme } from '../lib/theme';
 
 interface EventBackgroundLayerProps {
@@ -16,8 +16,9 @@ interface EventBackgroundLayerProps {
 export function EventBackgroundLayer({ coverImage }: EventBackgroundLayerProps) {
   const { resolved } = useTheme();
   const preset = getCoverPreset(coverImage);
-  const uploaded = isUploadedCover(coverImage);
-  const active = Boolean(preset || uploaded);
+  const photo = isPhotoCover(coverImage);
+  const active = Boolean(preset || photo);
+  const renderSrc = photo ? resolveRenderableCoverUrl(coverImage) : '';
 
   useEffect(() => {
     document.documentElement.dataset.hasCover = active ? '1' : '0';
@@ -35,9 +36,9 @@ export function EventBackgroundLayer({ coverImage }: EventBackgroundLayerProps) 
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
     >
-      {uploaded && coverImage ? (
+      {photo && renderSrc ? (
         <img
-          src={coverImage}
+          src={renderSrc}
           alt=""
           crossOrigin="anonymous"
           onLoad={() => refreshGlass()}

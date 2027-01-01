@@ -32,7 +32,7 @@ import {
   trackVisitedEvent,
 } from './lib/localHistory';
 import { useTheme } from './lib/theme';
-import type { PollEvent } from './types';
+import type { CoverCredit, PollEvent } from './types';
 
 type RouteState =
   | { kind: 'home' }
@@ -96,6 +96,7 @@ export function App() {
   const [copyTemplate, setCopyTemplate] = useState<PollEvent | null>(null);
   const [currentEvent, setCurrentEvent] = useState<PollEvent | null>(null);
   const [draftCoverPreview, setDraftCoverPreview] = useState<string | null>(null);
+  const [draftCoverCredit, setDraftCoverCredit] = useState<CoverCredit | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +118,14 @@ export function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  const handleCoverPreviewChange = useCallback(
+    (cover: string | null, credit?: CoverCredit | null) => {
+      setDraftCoverPreview(cover);
+      setDraftCoverCredit(credit ?? null);
+    },
+    [],
+  );
 
   const clearDirty = useCallback(() => {
     dirtyRef.current = false;
@@ -431,6 +440,13 @@ export function App() {
         ? (currentEvent?.coverImage ?? null)
         : null;
 
+  const activeCoverCredit =
+    route.kind === 'new' || route.kind === 'edit'
+      ? draftCoverCredit
+      : route.kind === 'poll'
+        ? (currentEvent?.coverCredit ?? null)
+        : null;
+
   const isCurrentOrganizer =
     route.kind === 'poll' &&
     Boolean(currentEvent?.isOrganizer || getTrackedEvent(route.id)?.creatorToken);
@@ -512,7 +528,7 @@ export function App() {
             <CreateEventView
               initialTemplate={copyTemplate}
               onClearTemplate={() => setCopyTemplate(null)}
-              onCoverPreviewChange={setDraftCoverPreview}
+              onCoverPreviewChange={handleCoverPreviewChange}
               onDirtyChange={handleCreateDirty}
               onCreated={(ev, creatorToken) => {
                 clearDirty();
@@ -544,7 +560,7 @@ export function App() {
             <CreateEventView
               editingEvent={currentEvent}
               creatorToken={getTrackedEvent(currentEvent.id)?.creatorToken}
-              onCoverPreviewChange={setDraftCoverPreview}
+              onCoverPreviewChange={handleCoverPreviewChange}
               onDirtyChange={handleEditDirty}
               onUpdated={(updated) => {
                 clearDirty();
@@ -583,7 +599,7 @@ export function App() {
           )}
         </div>
 
-        <footer className="relative z-10 mx-auto flex w-full max-w-[1060px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-[var(--hairline)] px-4 py-6 text-[12px] text-[#8a8d87] sm:px-8">
+        <footer className="relative z-10 mx-auto flex w-full max-w-[1100px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-[var(--hairline)] px-4 py-6 text-[12px] text-[#8a8d87] sm:px-8">
           <div className="cover-caption-pill flex items-center gap-2">
             <NornMark className="h-[13px] w-[20px] text-[#17161b]" />
             <span className="font-semibold tracking-[-0.02em] text-[#17161b]">
@@ -634,6 +650,42 @@ export function App() {
             >
               GitHub
             </a>
+            {activeCoverCredit && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[11.5px]">
+                  Photo by{' '}
+                  {activeCoverCredit.authorUrl ? (
+                    <a
+                      href={activeCoverCredit.authorUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline decoration-current/40 underline-offset-2 transition-colors hover:text-[#17161b]"
+                    >
+                      {activeCoverCredit.author}
+                    </a>
+                  ) : (
+                    activeCoverCredit.author
+                  )}{' '}
+                  on{' '}
+                  <a
+                    href={activeCoverCredit.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline decoration-current/40 underline-offset-2 transition-colors hover:text-[#17161b]"
+                  >
+                    {activeCoverCredit.sourceLabel ||
+                      (activeCoverCredit.source === 'unsplash'
+                        ? 'Unsplash'
+                        : activeCoverCredit.source === 'pexels'
+                          ? 'Pexels'
+                          : activeCoverCredit.source === 'openverse'
+                            ? 'Openverse'
+                            : 'Wikimedia Commons')}
+                  </a>
+                </span>
+              </>
+            )}
           </div>
         </footer>
 
