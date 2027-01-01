@@ -1,4 +1,11 @@
-import { GlassButton } from '@glass-hq/liquid-glass/react';
+import {
+  GlassButton,
+  GlassMenu,
+  GlassMenuItem,
+  GlassMenuPopup,
+  GlassMenuSeparator,
+  GlassMenuTrigger,
+} from '@glass-hq/liquid-glass/react';
 import {
   CalendarCheck2,
   Check,
@@ -7,7 +14,9 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
+  Link2,
   Lock,
+  MoreHorizontal,
   Pencil,
   Plus,
   Shield,
@@ -328,7 +337,10 @@ export function MyEventsView({
               return (
                 <article
                   key={summary.id}
-                  className="relative overflow-hidden rounded-[22px] border border-[var(--hairline)] bg-[#fefffd] p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition-colors hover:border-[var(--hairline-strong)] sm:p-6"
+                  onClick={() => {
+                    if (!isConfirming) onSelectEvent(summary.id, 'answer');
+                  }}
+                  className="group relative cursor-pointer overflow-hidden rounded-[22px] border border-[var(--hairline)] bg-[#fefffd] p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition-all hover:border-[var(--hairline-strong)] sm:p-5"
                 >
                   {/* Event cover image / preset background layer with crisp right-side fade */}
                   {hasCardCover && (
@@ -351,61 +363,144 @@ export function MyEventsView({
                         style={{
                           background:
                             theme === 'dark'
-                              ? 'linear-gradient(95deg, rgba(21, 23, 29, 0.94) 38%, rgba(21, 23, 29, 0.72) 72%, rgba(21, 23, 29, 0.34) 100%)'
-                              : 'linear-gradient(95deg, rgba(254, 255, 253, 0.95) 38%, rgba(254, 255, 253, 0.68) 72%, rgba(254, 255, 253, 0.24) 100%)',
+                              ? 'linear-gradient(95deg, rgba(21, 23, 29, 0.94) 42%, rgba(21, 23, 29, 0.72) 74%, rgba(21, 23, 29, 0.34) 100%)'
+                              : 'linear-gradient(95deg, rgba(254, 255, 253, 0.95) 42%, rgba(254, 255, 253, 0.68) 74%, rgba(254, 255, 253, 0.24) 100%)',
                         }}
                       />
                     </div>
                   )}
 
                   <div className="relative z-10">
-                    {/* Title + Role badge */}
+                    {/* Title + Minimal Top-Right Actions (Share Link + Overflow Menu) */}
                     <div className="flex items-start justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => onSelectEvent(summary.id, 'answer')}
-                        className="focus-ring cursor-pointer text-left text-[17px] font-semibold tracking-[-0.02em] text-[#17161b] hover:underline"
-                      >
-                        {summary.title}
-                      </button>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
-                          role === 'creator'
-                            ? 'bg-[#e6f4ec] text-[#1b6b3f]'
-                            : 'bg-[#ebedea] text-[#5e605c]'
-                        }`}
-                      >
-                        {role === 'creator'
-                          ? t('common.role.creator')
-                          : t('common.role.participant')}
-                      </span>
-                    </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectEvent(summary.id, 'answer');
+                            }}
+                            className="focus-ring cursor-pointer text-left text-[16.5px] font-semibold tracking-[-0.02em] text-[#17161b] group-hover:underline sm:text-[17px]"
+                          >
+                            {summary.title}
+                          </button>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                              role === 'creator'
+                                ? 'bg-[#e6f4ec] text-[#1b6b3f]'
+                                : 'bg-[#ebedea] text-[#5e605c]'
+                            }`}
+                          >
+                            {role === 'creator'
+                              ? t('common.role.creator')
+                              : t('common.role.participant')}
+                          </span>
+                        </div>
 
-                    {/* Date range & Created date */}
-                    <div className="mt-1.5 space-y-0.5 text-[13px] tabular-nums">
-                      <div className="flex flex-wrap items-center gap-x-2 text-[#5e605c]">
-                        <span>{formatDateRange(summary)}</span>
-                        <span className="text-[#c6c8c4]">·</span>
-                        <span className="text-[12px] text-[#8a8d87]">
-                          {granularityLabel(summary.granularity)}
-                        </span>
+                        {/* Date range & granularity */}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-[#5e605c] tabular-nums">
+                          <span>{formatDateRange(summary)}</span>
+                          <span className="text-[#c6c8c4]">·</span>
+                          <span className="text-[#8a8d87]">
+                            {granularityLabel(summary.granularity)}
+                          </span>
+                          <span className="hidden text-[#c6c8c4] sm:inline">·</span>
+                          <span className="hidden text-[#8a8d87] sm:inline">
+                            {t('home.createdAt', {
+                              date: formatCreatedDateLocalized(summary.createdAt, locale),
+                            })}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-[12.5px] text-[#8a8d87]">
-                        {t('home.createdAt', {
-                          date: formatCreatedDateLocalized(summary.createdAt, locale),
-                        })}
+
+                      {/* Quiet 2-icon control cluster: Copy Invite URL + Native Liquid Glass Overflow Menu */}
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex shrink-0 items-center gap-1.5"
+                      >
+                        <GlassButton
+                          type="button"
+                          aria-label={t('home.copyInviteAria')}
+                          title={t('home.copyInviteAria')}
+                          onClick={() => handleCopyClick(summary.id)}
+                          className="lg-round"
+                        >
+                          {isCopied ? (
+                            <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                          ) : (
+                            <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          )}
+                        </GlassButton>
+
+                        <GlassMenu>
+                          <GlassMenuTrigger
+                            aria-label={t('home.moreActionsAria')}
+                            className="lg-round"
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.9} />
+                          </GlassMenuTrigger>
+                          <GlassMenuPopup
+                            aria-label={t('home.moreActionsAria')}
+                            align="end"
+                            style={{ '--lg-menu-width': '208px' } as React.CSSProperties}
+                          >
+                            <GlassMenuItem
+                              icon={<Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                              onSelect={() => onSelectEvent(summary.id, 'answer')}
+                            >
+                              {mine ? t('home.editAnswer') : t('home.answer')}
+                            </GlassMenuItem>
+                            <GlassMenuItem
+                              icon={<Eye className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                              onSelect={() => onSelectEvent(summary.id, 'results')}
+                            >
+                              {t('home.viewResults')}
+                            </GlassMenuItem>
+                            {role === 'creator' && (
+                              <GlassMenuItem
+                                icon={<SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                                onSelect={() => onEditEvent(summary.id)}
+                              >
+                                {t('home.editEvent')}
+                              </GlassMenuItem>
+                            )}
+                            <GlassMenuItem
+                              icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                              onSelect={() => onCopyTemplate(summary.id)}
+                            >
+                              {t('home.duplicate')}
+                            </GlassMenuItem>
+                            <GlassMenuSeparator />
+                            {role === 'creator' ? (
+                              <GlassMenuItem
+                                icon={<Trash2 className="h-3.5 w-3.5 text-[#d93025]" strokeWidth={1.75} />}
+                                onSelect={() => setConfirmDeleteId(summary.id)}
+                              >
+                                <span className="text-[#d93025]">{t('common.delete')}</span>
+                              </GlassMenuItem>
+                            ) : (
+                              <GlassMenuItem
+                                icon={<EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                                onSelect={() => onHideEvent(summary.id)}
+                              >
+                                {t('home.hide')}
+                              </GlassMenuItem>
+                            )}
+                          </GlassMenuPopup>
+                        </GlassMenu>
                       </div>
                     </div>
 
                     {/* Status pills */}
                     <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[12px] font-medium text-[#17161b] tabular-nums">
+                      <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11.5px] font-medium text-[#17161b] tabular-nums">
                         {summary.responseCount > 0
                           ? t('home.respondedCount', { count: summary.responseCount })
                           : t('home.noResponses')}
                       </span>
                       {mine?.name && (
-                        <span className="rounded-full border border-[var(--hairline-strong)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11.5px] text-[var(--ink-secondary)]">
+                        <span className="rounded-full border border-[var(--hairline-strong)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--ink-secondary)]">
                           {t('home.answeredAs', { name: mine.name })}
                         </span>
                       )}
@@ -420,117 +515,49 @@ export function MyEventsView({
                         </span>
                       )}
                       {summary.decidedSlot && (
-                        <span className="rounded-full bg-[#17161b] px-2.5 py-0.5 text-[11.5px] font-medium text-[#fefffd]">
+                        <span className="rounded-full bg-[#17161b] px-2.5 py-0.5 text-[11px] font-medium text-[#fefffd]">
                           {t('home.decided')}
                         </span>
                       )}
                       {summary.closed && (
-                        <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11.5px] text-[#8a8d87]">
+                        <span className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11px] text-[#8a8d87]">
                           {t('home.closed')}
                         </span>
                       )}
                     </div>
 
-                    {/* Action strip */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] pt-4">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <GlassButton
-                          type="button"
-                          onClick={() => onSelectEvent(summary.id, 'results')}
-                          className="text-[12.5px] font-medium"
-                        >
-                          <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>{t('home.viewResults')}</span>
-                        </GlassButton>
-
-                        <GlassButton
-                          type="button"
-                          onClick={() => onSelectEvent(summary.id, 'answer')}
-                          className="text-[12.5px] font-medium"
-                        >
-                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>{mine ? t('home.editAnswer') : t('home.answer')}</span>
-                        </GlassButton>
-
-                        {role === 'creator' && (
-                          <GlassButton
-                            type="button"
-                            onClick={() => onEditEvent(summary.id)}
-                            className="text-[12.5px] font-medium"
-                          >
-                            <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            <span>{t('home.editEvent')}</span>
-                          </GlassButton>
-                        )}
-
-                        <GlassButton
-                          type="button"
-                          onClick={() => onCopyTemplate(summary.id)}
-                          className="text-[12.5px] font-medium"
-                        >
-                          <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>{t('home.duplicate')}</span>
-                        </GlassButton>
-
-                        {role === 'creator' ? (
-                          isConfirming ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              <GlassButton
-                                type="button"
-                                disabled={isDeleting}
-                                style={{ color: '#d93025' }}
-                                onClick={() => void handleDeleteConfirm(summary.id, creatorToken)}
-                                className="text-[12.5px] font-medium"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                <span>
-                                  {isDeleting ? t('home.deleting') : t('home.confirmDelete')}
-                                </span>
-                              </GlassButton>
-                              <GlassButton
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="text-[12px]"
-                              >
-                                {t('common.cancel')}
-                              </GlassButton>
-                            </div>
-                          ) : (
-                            <GlassButton
-                              type="button"
-                              style={{ color: '#d93025' }}
-                              onClick={() => setConfirmDeleteId(summary.id)}
-                              className="text-[12.5px] font-medium"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              <span>{t('common.delete')}</span>
-                            </GlassButton>
-                          )
-                        ) : (
-                          <GlassButton
-                            type="button"
-                            onClick={() => onHideEvent(summary.id)}
-                            className="text-[12.5px] text-[#5e605c]"
-                          >
-                            <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            <span>{t('home.hide')}</span>
-                          </GlassButton>
-                        )}
-                      </div>
-
-                      <GlassButton
-                        type="button"
-                        aria-label={t('home.copyInviteAria')}
-                        onClick={() => handleCopyClick(summary.id)}
-                        className="lg-round"
+                    {/* Inline Delete Confirmation (only appears when creator picks Delete from menu) */}
+                    {isConfirming && role === 'creator' && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] pt-3"
                       >
-                        {isCopied ? (
-                          <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        )}
-                      </GlassButton>
-                    </div>
+                        <span className="text-[12px] font-medium text-[#d93025]">
+                          {t('home.deleteConfirmMsg')}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <GlassButton
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="text-[12px]"
+                          >
+                            {t('common.cancel')}
+                          </GlassButton>
+                          <GlassButton
+                            type="button"
+                            disabled={isDeleting}
+                            style={{ color: '#d93025' }}
+                            onClick={() => void handleDeleteConfirm(summary.id, creatorToken)}
+                            className="text-[12px] font-medium"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            <span>
+                              {isDeleting ? t('home.deleting') : t('home.confirmDelete')}
+                            </span>
+                          </GlassButton>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </article>
               );
