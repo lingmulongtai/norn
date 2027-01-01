@@ -18,12 +18,12 @@ import {
   Globe,
   KeyRound,
   Link2,
-  Monitor,
   Moon,
   Pencil,
   Plus,
   QrCode,
   Sun,
+  SunMoon,
 } from 'lucide-react';
 import { LOCALES, useI18n } from '../lib/i18n';
 import { useTheme, type ThemeMode } from '../lib/theme';
@@ -78,7 +78,7 @@ export function TopBar({
   const primaryBtnColor = resolvedTheme === 'dark' ? '#14151a' : '#fefffd';
 
   const ThemeIcon =
-    themeMode === 'system' ? Monitor : resolvedTheme === 'dark' ? Moon : Sun;
+    themeMode === 'system' ? SunMoon : resolvedTheme === 'dark' ? Moon : Sun;
 
   return (
     <header
@@ -317,7 +317,7 @@ export function TopBar({
                 [
                   { id: 'light', label: t('theme.light'), Icon: Sun },
                   { id: 'dark', label: t('theme.dark'), Icon: Moon },
-                  { id: 'system', label: t('theme.system'), Icon: Monitor },
+                  { id: 'system', label: t('theme.system'), Icon: SunMoon },
                 ] as { id: ThemeMode; label: string; Icon: typeof Sun }[]
               ).map(({ id, label, Icon }) => (
                 <GlassMenuItem
