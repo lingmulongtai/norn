@@ -2,6 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
+import { readCoverImage, saveCoverImage } from './server/coverStore';
+import { renderOgImageResponse } from './server/ogImage';
 import {
   createEvent,
   deleteEvent,
@@ -12,22 +14,28 @@ import {
   updateEvent,
   upsertResponse,
 } from './server/store';
-import type { ScheduleGranularity, TimeConfig } from './src/types';
+import type { ResultsVisibility, ScheduleGranularity, TimeConfig } from './src/types';
 
-function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+function readBodyBuffer(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {});
-      } catch (err) {
-        reject(err);
-      }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const buf = await readBodyBuffer(req);
+  const raw = buf.toString('utf8');
+  return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+}
+
+function readHeader(req: IncomingMessage, name: string): string | undefined {
+  const v = req.headers[name.toLowerCase()];
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) return v[0];
+  return undefined;
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -54,6 +62,59 @@ function localApiPlugin(): Plugin {
       const method = req.method ?? 'GET';
 
       try {
+        if (pathname === '/api/og' && method === 'GET') {
+          const ogRes = await renderOgImageResponse(url.searchParams.get('id'));
+          res.statusCode = ogRes.status;
+          ogRes.headers.forEach((v, k) => res.setHeader(k, v));
+          res.end(Buffer.from(await ogRes.arrayBuffer()));
+          return;
+        }
+
+        if (pathname === '/api/covers' && method === 'POST') {
+          const contentType = readHeader(req, 'content-type') ?? '';
+          let buffer: Buffer;
+          let mime = contentType;
+          if (contentType.includes('application/json')) {
+            const body = await readJsonBody(req);
+            const match =
+              typeof body.dataUrl === 'string'
+                ? body.dataUrl.match(
+                    /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/,
+                  )
+                : null;
+            if (!match) {
+              sendJson(res, 400, { error: 'JPEG / PNG / WebP の画像データを選択してください' });
+              return;
+            }
+            mime = match[1];
+            buffer = Buffer.from(match[2], 'base64');
+          } else {
+            buffer = await readBodyBuffer(req);
+          }
+          const result = await saveCoverImage(buffer, mime);
+          if ('error' in result) {
+            sendJson(res, result.status, { error: result.error });
+            return;
+          }
+          sendJson(res, 201, result);
+          return;
+        }
+
+        const coverGetMatch = pathname.match(/^\/api\/covers\/([a-zA-Z0-9_.-]+)$/);
+        if (coverGetMatch && method === 'GET') {
+          const asset = await readCoverImage(coverGetMatch[1]);
+          if (!asset) {
+            res.statusCode = 404;
+            res.end('Not found');
+            return;
+          }
+          res.statusCode = 200;
+          res.setHeader('Content-Type', asset.contentType);
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.end(asset.buffer);
+          return;
+        }
+
         if (pathname === '/api/calendar/fetch-ics' && method === 'POST') {
           const body = await readJsonBody(req);
           const result = await fetchIcsUrlSafe(
@@ -88,10 +149,20 @@ function localApiPlugin(): Plugin {
               ? body.candidateDates.map(String)
               : [],
             defaultMonth: String(body.defaultMonth ?? new Date().toISOString().slice(0, 7)),
+            timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
             allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : true,
             deadline:
               body.deadline === null || typeof body.deadline === 'string'
                 ? body.deadline
+                : null,
+            resultsVisibility: body.resultsVisibility as ResultsVisibility | undefined,
+            allowMultipleResponses:
+              typeof body.allowMultipleResponses === 'boolean'
+                ? body.allowMultipleResponses
+                : true,
+            coverImage:
+              body.coverImage === null || typeof body.coverImage === 'string'
+                ? body.coverImage
                 : null,
             passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
           });
@@ -101,7 +172,12 @@ function localApiPlugin(): Plugin {
 
         const eventMatch = pathname.match(/^\/api\/events\/([a-zA-Z0-9_-]+)$/);
         if (eventMatch && method === 'GET') {
-          const ev = await getEvent(eventMatch[1]);
+          const ev = await getEvent(eventMatch[1], {
+            creatorToken: readHeader(req, 'x-creator-token'),
+            passcode: readHeader(req, 'x-organizer-passcode'),
+            editToken: readHeader(req, 'x-edit-token'),
+            responseId: readHeader(req, 'x-response-id'),
+          });
           if (!ev) {
             sendJson(res, 404, { error: 'イベントが見つかりません' });
             return;
@@ -112,10 +188,7 @@ function localApiPlugin(): Plugin {
 
         if (eventMatch && method === 'PATCH') {
           const body = await readJsonBody(req);
-          const headerToken =
-            typeof req.headers['x-creator-token'] === 'string'
-              ? req.headers['x-creator-token']
-              : undefined;
+          const headerToken = readHeader(req, 'x-creator-token');
           const result = await updateEvent(eventMatch[1], {
             title: typeof body.title === 'string' ? body.title : undefined,
             description: typeof body.description === 'string' ? body.description : undefined,
@@ -129,6 +202,7 @@ function localApiPlugin(): Plugin {
               : undefined,
             defaultMonth:
               typeof body.defaultMonth === 'string' ? body.defaultMonth : undefined,
+            timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
             allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : undefined,
             deadline:
               body.deadline === null || typeof body.deadline === 'string'
@@ -139,12 +213,21 @@ function localApiPlugin(): Plugin {
               body.decidedSlot === null || typeof body.decidedSlot === 'string'
                 ? body.decidedSlot
                 : undefined,
+            resultsVisibility: body.resultsVisibility as ResultsVisibility | undefined,
+            allowMultipleResponses:
+              typeof body.allowMultipleResponses === 'boolean'
+                ? body.allowMultipleResponses
+                : undefined,
+            coverImage:
+              body.coverImage === null || typeof body.coverImage === 'string'
+                ? body.coverImage
+                : undefined,
             passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
             creatorToken:
               typeof body.creatorToken === 'string' ? body.creatorToken : headerToken,
           });
           if ('error' in result) {
-            sendJson(res, result.status, { error: result.error });
+            sendJson(res, result.status, { error: result.error, code: result.code });
             return;
           }
           sendJson(res, 200, result);
@@ -153,10 +236,7 @@ function localApiPlugin(): Plugin {
 
         if (eventMatch && method === 'DELETE') {
           const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
-          const headerToken =
-            typeof req.headers['x-creator-token'] === 'string'
-              ? req.headers['x-creator-token']
-              : undefined;
+          const headerToken = readHeader(req, 'x-creator-token');
           const result = await deleteEvent(eventMatch[1], {
             passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
             creatorToken:
@@ -181,9 +261,32 @@ function localApiPlugin(): Plugin {
               body.marks && typeof body.marks === 'object'
                 ? (body.marks as Record<string, 'ok' | 'maybe'>)
                 : {},
+            editToken:
+              typeof body.editToken === 'string'
+                ? body.editToken
+                : readHeader(req, 'x-edit-token'),
+            responsePasscode:
+              typeof body.responsePasscode === 'string' ? body.responsePasscode : undefined,
+            newResponsePasscode:
+              typeof body.newResponsePasscode === 'string'
+                ? body.newResponsePasscode
+                : undefined,
+            allowDuplicateName: Boolean(body.allowDuplicateName),
+            creatorToken:
+              typeof body.creatorToken === 'string'
+                ? body.creatorToken
+                : readHeader(req, 'x-creator-token'),
+            organizerPasscode:
+              typeof body.organizerPasscode === 'string'
+                ? body.organizerPasscode
+                : readHeader(req, 'x-organizer-passcode'),
           });
           if ('error' in result) {
-            sendJson(res, result.status, { error: result.error });
+            sendJson(res, result.status, {
+              error: result.error,
+              code: result.code,
+              existingResponseId: result.existingResponseId,
+            });
             return;
           }
           sendJson(res, 200, result);
@@ -194,9 +297,25 @@ function localApiPlugin(): Plugin {
           /^\/api\/events\/([a-zA-Z0-9_-]+)\/responses\/([a-zA-Z0-9_-]+)$/,
         );
         if (respItemMatch && method === 'DELETE') {
-          const result = await deleteResponse(respItemMatch[1], respItemMatch[2]);
+          const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
+          const result = await deleteResponse(respItemMatch[1], respItemMatch[2], {
+            editToken:
+              typeof body.editToken === 'string'
+                ? body.editToken
+                : readHeader(req, 'x-edit-token'),
+            responsePasscode:
+              typeof body.responsePasscode === 'string' ? body.responsePasscode : undefined,
+            creatorToken:
+              typeof body.creatorToken === 'string'
+                ? body.creatorToken
+                : readHeader(req, 'x-creator-token'),
+            organizerPasscode:
+              typeof body.organizerPasscode === 'string'
+                ? body.organizerPasscode
+                : readHeader(req, 'x-organizer-passcode'),
+          });
           if ('error' in result) {
-            sendJson(res, result.status, { error: result.error });
+            sendJson(res, result.status, { error: result.error, code: result.code });
             return;
           }
           sendJson(res, 200, result);
