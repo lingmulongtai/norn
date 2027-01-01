@@ -100,7 +100,7 @@ export function TopBar({
             onGoHome();
           }}
           aria-label={t('brand.ariaHome')}
-          className="focus-ring group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl text-left no-underline transition-opacity hover:opacity-75 sm:gap-3.5"
+          className="focus-ring cover-brand-pill group flex min-w-0 cursor-pointer items-center gap-2.5 text-left no-underline transition-opacity hover:opacity-80 sm:gap-3.5"
         >
           <NornMark
             className={
@@ -305,7 +305,7 @@ export function TopBar({
               data-testid="theme-switcher"
               className="lg-round"
             >
-              <ThemeIcon className="h-3.5 w-3.5 opacity-85" strokeWidth={1.75} />
+              <ThemeIcon className="h-3.5 w-3.5 shrink-0 opacity-85" strokeWidth={1.75} />
             </GlassMenuTrigger>
             <GlassMenuPopup
               aria-label={t('theme.switchAria')}

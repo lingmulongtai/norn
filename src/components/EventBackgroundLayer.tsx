@@ -8,10 +8,10 @@ interface EventBackgroundLayerProps {
 }
 
 /**
- * Full-bleed crisp event background layer.
- * Intentionally unblurred across the page so photos remain vivid and Liquid Glass controls
- * refract the live imagery behind them; only a gentle top-header gradient scrim guarantees
- * crisp header readability.
+ * Full-bleed raw event background layer.
+ * Renders the photograph untouched (zero milky veil / zero full-page blur) so colors and
+ * contrast stay vivid; only a pure transparent top-edge progressive blur softens scrolled
+ * content behind the sticky header.
  */
 export function EventBackgroundLayer({ coverImage }: EventBackgroundLayerProps) {
   const { resolved } = useTheme();
@@ -51,29 +51,14 @@ export function EventBackgroundLayer({ coverImage }: EventBackgroundLayerProps) 
         />
       ) : null}
 
-      {/* Subtle atmospheric veil (keeps photo crisp while ensuring dark mode never blinds) */}
+      {/* Top-only pure progressive blur right behind the sticky header (no white/milky wash) */}
       <div
-        className="absolute inset-0 transition-colors duration-300"
+        className="absolute inset-x-0 top-0 h-[96px]"
         style={{
-          background:
-            resolved === 'dark'
-              ? 'rgba(12, 13, 18, 0.36)'
-              : 'rgba(249, 251, 248, 0.14)',
-        }}
-      />
-
-      {/* Top-only gradient blur & legibility veil right behind the sticky header */}
-      <div
-        className="absolute inset-x-0 top-0 h-[132px]"
-        style={{
-          background:
-            resolved === 'dark'
-              ? 'linear-gradient(180deg, rgba(14, 15, 20, 0.72) 0%, rgba(14, 15, 20, 0.32) 55%, rgba(14, 15, 20, 0) 100%)'
-              : 'linear-gradient(180deg, rgba(249, 251, 248, 0.74) 0%, rgba(249, 251, 248, 0.34) 55%, rgba(249, 251, 248, 0) 100%)',
-          backdropFilter: 'blur(14px)',
-          WebkitBackdropFilter: 'blur(14px)',
-          maskImage: 'linear-gradient(180deg, black 0%, black 42%, transparent 100%)',
-          WebkitMaskImage: 'linear-gradient(180deg, black 0%, black 42%, transparent 100%)',
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
+          maskImage: 'linear-gradient(180deg, black 0%, black 38%, transparent 100%)',
+          WebkitMaskImage: 'linear-gradient(180deg, black 0%, black 38%, transparent 100%)',
         }}
       />
     </div>
