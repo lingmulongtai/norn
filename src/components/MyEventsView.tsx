@@ -24,7 +24,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { getCoverPreset, isPhotoCover, resolveRenderableCoverUrl } from '../lib/covers';
 import {
   formatCreatedDateLocalized,
@@ -35,6 +35,7 @@ import { useI18n } from '../lib/i18n';
 import { getSavedIdentity, type TrackedRole } from '../lib/localHistory';
 import { useTheme } from '../lib/theme';
 import type { PollSummary, ScheduleGranularity } from '../types';
+import { GooeySearchBar, type GooeySearchItem } from './gooey';
 import { NornMark } from './NornMark';
 
 export interface MyEventItem {
@@ -221,6 +222,36 @@ export function MyEventsView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(({ summary, role }) => {
+      const roleLabel =
+        role === 'creator'
+          ? t('common.role.creator').toLowerCase()
+          : t('common.role.participant').toLowerCase();
+      return (
+        summary.title.toLowerCase().includes(q) ||
+        roleLabel.includes(q) ||
+        (summary.dateRangeStart ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [items, searchQuery, t]);
+
+  const searchSuggestions = useMemo<GooeySearchItem[]>(
+    () =>
+      filteredItems.slice(0, 6).map(({ summary }) => ({
+        id: summary.id,
+        label: summary.title,
+        meta:
+          summary.responseCount > 0
+            ? t('home.respondedCount', { count: summary.responseCount })
+            : t('home.noResponses'),
+      })),
+    [filteredItems, t],
+  );
 
   const granularityLabel = (g: ScheduleGranularity): string => {
     if (g === 'time') return t('common.granularity.time');
@@ -324,8 +355,33 @@ export function MyEventsView({
         </>
       ) : (
         <>
+          <div className="mb-4">
+            <GooeySearchBar
+              value={searchQuery}
+              onChange={setSearchQuery}
+              onSubmit={() => {
+                if (filteredItems.length > 0) {
+                  onSelectEvent(filteredItems[0].summary.id, 'answer');
+                }
+              }}
+              items={searchSuggestions}
+              onSelectItem={(item) => onSelectEvent(item.id, 'answer')}
+              placeholder={t('home.searchPlaceholder')}
+              ariaLabel={t('home.searchAria')}
+              submitAriaLabel={t('cover.searchBtn')}
+              clearAriaLabel={t('common.clear')}
+              emptyText={t('home.searchEmpty')}
+              pillHeight={44}
+            />
+          </div>
+
+          {filteredItems.length === 0 ? (
+            <div className="rounded-[22px] border border-[var(--hairline)] bg-[#fefffd] px-6 py-10 text-center text-[13px] text-[#8a8d87]">
+              {t('home.searchEmpty')}
+            </div>
+          ) : (
           <div className="space-y-4">
-            {items.map(({ summary, role, creatorToken }) => {
+            {filteredItems.map(({ summary, role, creatorToken }) => {
               const mine = getSavedIdentity(summary.id);
               const isConfirming = confirmDeleteId === summary.id;
               const isDeleting = deletingId === summary.id;
@@ -563,6 +619,7 @@ export function MyEventsView({
               );
             })}
           </div>
+          )}
 
           <LandingGuideAndFaq compact={true} />
         </>

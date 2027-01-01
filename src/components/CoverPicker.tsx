@@ -2,12 +2,10 @@ import { GlassButton } from '@glass-hq/liquid-glass/react';
 import {
   Check,
   Image as ImageIcon,
-  Loader2,
-  Search,
   Upload,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   searchCoverPhotosApi,
   trackCoverSelectionApi,
@@ -22,7 +20,7 @@ import {
 } from '../lib/covers';
 import { useI18n } from '../lib/i18n';
 import type { CoverCredit } from '../types';
-import { GooeyTabItem, GooeyTabs } from './gooey';
+import { GooeySearchBar, GooeyTabItem, GooeyTabs, type GooeySearchItem } from './gooey';
 
 type PickerTab = 'preset' | 'search' | 'upload';
 
@@ -88,6 +86,18 @@ export function CoverPicker({ value, credit, onChange, onToast }: CoverPickerPro
   const uploaded = isUploadedCover(value);
   const stockActive = isExternalStockCover(value);
   const quickTags = locale === 'ja' ? QUICK_TAGS_JA : QUICK_TAGS_EN;
+
+  const searchSuggestions = useMemo<GooeySearchItem[]>(() => {
+    const q = query.trim();
+    const lower = q.toLowerCase();
+    const filtered = quickTags
+      .filter((tag) => !lower || tag.toLowerCase().includes(lower))
+      .map((tag) => ({ id: `tag-${tag}`, label: tag }));
+    if (q && !quickTags.some((tag) => tag.toLowerCase() === lower)) {
+      return [{ id: 'custom-query', label: q, meta: t('cover.searchBtn') }, ...filtered];
+    }
+    return filtered;
+  }, [query, quickTags, t]);
 
   const runSearch = useCallback(
     async (rawQuery: string) => {
@@ -242,78 +252,23 @@ export function CoverPicker({ value, credit, onChange, onToast }: CoverPickerPro
 
       {/* Tab 2: Inline Stock Photo Search (Unsplash / Pexels / Openverse / Wikimedia) */}
       {tab === 'search' && (
-        <div className="space-y-2.5">
-          {/* Note: intentionally a <div> (never nested <form>) because CoverPicker renders inside CreateEventView's <form> */}
-          <div className="flex items-center gap-1.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-[var(--hairline-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 transition-colors focus-within:border-[var(--ink-muted)]">
-              <Search className="h-3.5 w-3.5 shrink-0 text-[#8a8d87]" strokeWidth={1.8} />
-              <input
-                type="text"
-                value={query}
-                maxLength={64}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void runSearch(query);
-                  }
-                }}
-                placeholder={t('cover.searchPlaceholder')}
-                aria-label={t('cover.tabSearch')}
-                className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
-              />
-              {query && (
-                <button
-                  type="button"
-                  aria-label={t('common.clear')}
-                  onClick={() => setQuery('')}
-                  className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#8a8d87] hover:text-[#17161b]"
-                >
-                  <X className="h-3 w-3" strokeWidth={2} />
-                </button>
-              )}
-            </div>
-            <GlassButton
-              type="button"
-              disabled={searching}
-              onClick={() => void runSearch(query)}
-              style={
-                {
-                  '--lg-button-height': '32px',
-                  '--lg-button-padding': '11px',
-                } as React.CSSProperties
-              }
-              className="shrink-0 text-[12px] font-medium"
-            >
-              {searching ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
-              ) : (
-                <span>{t('cover.searchBtn')}</span>
-              )}
-            </GlassButton>
-          </div>
-
-          {/* 1-tap quick theme chips */}
-          <div className="flex flex-wrap gap-1.5">
-            {quickTags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => {
-                  setQuery(tag);
-                  void runSearch(tag);
-                }}
-                className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                  query.trim().toLowerCase() === tag.toLowerCase()
-                    ? 'bg-[#17161b] text-[#fefffd]'
-                    : 'bg-[#f4f5f2] text-[#5e605c] hover:bg-[#ebedea] hover:text-[#17161b]'
-                }`}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
+        <div className="space-y-3">
+          <GooeySearchBar
+            value={query}
+            onChange={setQuery}
+            onSubmit={(q) => void runSearch(q)}
+            items={searchSuggestions}
+            onSelectItem={(item) => {
+              setQuery(item.label);
+              void runSearch(item.label);
+            }}
+            placeholder={t('cover.searchPlaceholder')}
+            ariaLabel={t('cover.tabSearch')}
+            submitAriaLabel={t('cover.searchBtn')}
+            clearAriaLabel={t('common.clear')}
+            loading={searching}
+            pillHeight={40}
+          />
 
           {/* Currently selected stock photo banner (helpful when editing an event) */}
           {stockActive && value && !results.some((r) => r.fullUrl === value) && (

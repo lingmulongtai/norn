@@ -161,6 +161,36 @@ export const EXTRA_JA = {
   'lp.faq5Q': 'どの候補日も都合が悪い場合はどう回答すればいいですか？',
   'lp.faq5A': '回答フォームの「都合がつく日がない（不参加として回答）」を押せば、日程を選ばずにコメント付きで不参加を送信できます。',
   'lp.compactToggle': '使い方・よくある質問を見る',
+
+  'home.searchPlaceholder': 'イベントを検索…',
+  'home.searchAria': 'マイイベントを検索',
+  'home.searchEmpty': '一致するイベントがありません',
+  'home.quickTitle': 'クイック操作',
+  'home.quickAria': 'クイックメニューを開く',
+  'home.quickNew': '新しい日程調整を作成',
+  'home.quickRecent': '最近のイベントを開く',
+  'home.quickLatestResults': '最新イベントの集計を見る',
+  'home.quickGuide': '使い方・FAQを開く',
+
+  'create.quickTitle': 'クイック選択',
+  'create.quickAria': '候補日のクイック操作を開く',
+  'create.quickWeekends': '今月の土日を選択',
+  'create.quickWeekdays': '今月の平日を選択',
+  'create.quickNext7': '今日から7日間を選択',
+  'create.quickAllMonth': '今月すべてを選択',
+  'create.quickDeadline': '回答締切をカレンダーで設定',
+  'create.quickClear': '選択をすべてクリア',
+
+  'poll.quickTitle': 'クイック操作',
+  'poll.quickTopTitle': 'おすすめ候補',
+  'poll.quickAria': 'クイック操作・上位候補を開く',
+  'poll.quickCopyAnswer': '回答URLをコピー',
+  'poll.quickCopyInvite': '案内文をコピー',
+  'poll.quickOpenQr': 'QRコードを表示',
+  'poll.quickViewResults': '集計を見る',
+  'poll.quickViewAnswer': '回答画面に戻る',
+  'poll.quickEditEvent': 'イベント設定を編集',
+  'poll.quickEmptyTop': 'まだ回答がありません',
 } as const;
 
 export type ExtraKey = keyof typeof EXTRA_JA;
@@ -327,6 +357,36 @@ export const EXTRA_EN: ExtraDict = {
   'lp.faq5Q': 'What if none of the candidate dates work for someone?',
   'lp.faq5A': 'They can tap "None of these work for me" in the form to submit an unavailable reply with an optional note.',
   'lp.compactToggle': 'How to use & FAQ',
+
+  'home.searchPlaceholder': 'Search events…',
+  'home.searchAria': 'Search my events',
+  'home.searchEmpty': 'No matching events',
+  'home.quickTitle': 'Quick actions',
+  'home.quickAria': 'Open quick actions',
+  'home.quickNew': 'Create a new poll',
+  'home.quickRecent': 'Open latest event',
+  'home.quickLatestResults': 'View latest results',
+  'home.quickGuide': 'How to use & FAQ',
+
+  'create.quickTitle': 'Quick presets',
+  'create.quickAria': 'Open date presets',
+  'create.quickWeekends': 'Select weekends this month',
+  'create.quickWeekdays': 'Select weekdays this month',
+  'create.quickNext7': 'Select next 7 days',
+  'create.quickAllMonth': 'Select entire month',
+  'create.quickDeadline': 'Pick response deadline',
+  'create.quickClear': 'Clear all dates',
+
+  'poll.quickTitle': 'Quick actions',
+  'poll.quickTopTitle': 'Top candidates',
+  'poll.quickAria': 'Open quick actions & top candidates',
+  'poll.quickCopyAnswer': 'Copy answer link',
+  'poll.quickCopyInvite': 'Copy invite message',
+  'poll.quickOpenQr': 'Show QR code',
+  'poll.quickViewResults': 'View results',
+  'poll.quickViewAnswer': 'Back to answer',
+  'poll.quickEditEvent': 'Edit event settings',
+  'poll.quickEmptyTop': 'No responses yet',
 };
 
 const EXTRA_ZH: ExtraDict = {
