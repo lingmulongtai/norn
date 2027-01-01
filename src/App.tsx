@@ -456,7 +456,7 @@ export function App() {
     (route.kind === 'edit' && Boolean(currentEvent)) ||
     (route.kind === 'poll' && Boolean(currentEvent));
 
-  const renderTopBar = (embedded: boolean) => (
+  const renderTopBar = (embedded: boolean, extraClass = '') => (
     <TopBar
       route={
         route.kind === 'privacy' || route.kind === 'terms' ? 'legal' : route.kind
@@ -466,6 +466,7 @@ export function App() {
       }
       hasCover={Boolean(activeCover)}
       embedded={embedded}
+      className={extraClass}
       isOrganizer={isCurrentOrganizer}
       items={myItems}
       onGoHome={() =>
@@ -509,10 +510,13 @@ export function App() {
         {/* Full-bleed crisp event background image / preset with smooth top header gradient */}
         <EventBackgroundLayer coverImage={activeCover} />
 
-        {/* Progressive edge blur beneath floating TopBar on scrollable pages */}
-        {!isStudioShell && <GlassProgressiveBlur page top={92} max={18} />}
+        {/* Progressive edge blur beneath floating sticky TopBar (all viewports on normal pages, mobile-only on desktop-locked studio routes) */}
+        <div className={isStudioShell ? 'lg:hidden' : undefined}>
+          <GlassProgressiveBlur page top={88} max={16} />
+        </div>
 
-        {!isStudioShell && renderTopBar(false)}
+        {/* Full-width sticky TopBar: always shown on non-studio routes, and on mobile (< lg) for studio routes so it stays pinned across the entire page */}
+        {renderTopBar(false, isStudioShell ? 'lg:hidden' : '')}
 
         <div
           className={`relative z-10 flex flex-1 flex-col ${
@@ -540,7 +544,7 @@ export function App() {
             <TermsView onBack={() => navigate({ kind: 'home' })} />
           ) : route.kind === 'new' ? (
             <CreateEventView
-              headerSlot={renderTopBar(true)}
+              headerSlot={renderTopBar(true, 'hidden lg:block')}
               initialTemplate={copyTemplate}
               onClearTemplate={() => setCopyTemplate(null)}
               onCoverPreviewChange={handleCoverPreviewChange}
@@ -573,7 +577,7 @@ export function App() {
             </div>
           ) : route.kind === 'edit' ? (
             <CreateEventView
-              headerSlot={renderTopBar(true)}
+              headerSlot={renderTopBar(true, 'hidden lg:block')}
               editingEvent={currentEvent}
               creatorToken={getTrackedEvent(currentEvent.id)?.creatorToken}
               onCoverPreviewChange={handleCoverPreviewChange}
@@ -591,7 +595,7 @@ export function App() {
             />
           ) : (
             <PollView
-              headerSlot={renderTopBar(true)}
+              headerSlot={renderTopBar(true, 'hidden lg:block')}
               event={currentEvent}
               viewMode={route.view}
               justCreated={Boolean(route.created)}
