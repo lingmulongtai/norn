@@ -9,6 +9,7 @@ import {
   parseIsoDate,
 } from './dates';
 import { parseIcsText, type ExternalCalendarEvent } from './icsParser';
+import { translate, type Locale } from './i18n';
 
 const ICAL_URL_STORAGE_KEY = 'norn_ical_url_v1';
 const GOOGLE_CLIENT_ID_STORAGE_KEY = 'norn_google_client_id_v1';
@@ -72,6 +73,7 @@ export async function fetchIcalFromUrl(
   url: string,
   windowStartMs: number,
   windowEndMs: number,
+  locale: Locale = 'ja',
 ): Promise<ExternalCalendarEvent[]> {
   const res = await fetch('/api/calendar/fetch-ics', {
     method: 'POST',
@@ -80,13 +82,19 @@ export async function fetchIcalFromUrl(
   });
   const data = (await res.json().catch(() => ({}))) as { ics?: string; error?: string };
   if (!res.ok || !data.ics) {
-    throw new Error(data.error ?? 'カレンダーURLの読み込みに失敗しました');
+    throw new Error(data.error ?? translate(locale, 'cal.toastLoadFailed'));
   }
-  return parseIcsText(data.ics, windowStartMs, windowEndMs, 'iCal URL');
+  return parseIcsText(
+    data.ics,
+    windowStartMs,
+    windowEndMs,
+    'iCal URL',
+    translate(locale, 'cal.busyFallbackTitle'),
+  );
 }
 
 /** Load Google Identity Services script dynamically and request a short-lived calendar.readonly token. */
-function loadGisScript(): Promise<void> {
+function loadGisScript(locale: Locale): Promise<void> {
   return new Promise((resolve, reject) => {
     const win = window as unknown as { google?: { accounts?: { oauth2?: unknown } } };
     if (win.google?.accounts?.oauth2) {
@@ -98,9 +106,11 @@ function loadGisScript(): Promise<void> {
     );
     if (existing) {
       existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener('error', () => reject(new Error('Google認証スクリプトを読み込めませんでした')), {
-        once: true,
-      });
+      existing.addEventListener(
+        'error',
+        () => reject(new Error(translate(locale, 'cal.errGisLoad'))),
+        { once: true },
+      );
       return;
     }
     const script = document.createElement('script');
@@ -108,7 +118,7 @@ function loadGisScript(): Promise<void> {
     script.async = true;
     script.defer = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Google認証スクリプトを読み込めませんでした'));
+    script.onerror = () => reject(new Error(translate(locale, 'cal.errGisLoad')));
     document.head.appendChild(script);
   });
 }
@@ -142,8 +152,11 @@ export async function fetchGoogleCalendarEvents(
   clientId: string,
   windowStartMs: number,
   windowEndMs: number,
+  locale: Locale = 'ja',
 ): Promise<ExternalCalendarEvent[]> {
-  await loadGisScript();
+  await loadGisScript(locale);
+  const googleCalLabel = translate(locale, 'cal.googleCalendarLabel');
+  const busyFallbackTitle = translate(locale, 'cal.busyFallbackTitle');
 
   const token = await new Promise<string>((resolve, reject) => {
     const win = window as unknown as {
@@ -163,7 +176,7 @@ export async function fetchGoogleCalendarEvents(
 
     const oauth2 = win.google?.accounts?.oauth2;
     if (!oauth2) {
-      reject(new Error('Google OAuthクライアントを初期化できませんでした'));
+      reject(new Error(translate(locale, 'cal.errOauthInit')));
       return;
     }
 
@@ -172,13 +185,13 @@ export async function fetchGoogleCalendarEvents(
       scope: 'https://www.googleapis.com/auth/calendar.readonly',
       callback: (resp) => {
         if (resp.error || !resp.access_token) {
-          reject(new Error(resp.error ?? 'Googleログインがキャンセルされました'));
+          reject(new Error(resp.error ?? translate(locale, 'cal.errCancelled')));
         } else {
           resolve(resp.access_token);
         }
       },
       error_callback: (err) => {
-        reject(new Error(err.message ?? 'Google認証ウィンドウを開けませんでした'));
+        reject(new Error(err.message ?? translate(locale, 'cal.errPopup')));
       },
     });
     tokenClient.requestAccessToken({ prompt: '' });
@@ -188,7 +201,7 @@ export async function fetchGoogleCalendarEvents(
 
   // Fetch user's visible calendars via calendarList (so sub-calendars like classes & clubs are included)
   let targetCalendars: { id: string; label: string }[] = [
-    { id: 'primary', label: 'Googleカレンダー' },
+    { id: 'primary', label: googleCalLabel },
   ];
   try {
     const listRes = await fetch(
@@ -209,7 +222,7 @@ export async function fetchGoogleCalendarEvents(
         .slice(0, 10)
         .map((c) => ({
           id: c.id!,
-          label: c.primary ? 'Googleカレンダー' : c.summary || 'Googleカレンダー',
+          label: c.primary ? googleCalLabel : c.summary || googleCalLabel,
         }));
       if (picked.length > 0) targetCalendars = picked;
     }
@@ -233,7 +246,7 @@ export async function fetchGoogleCalendarEvents(
       );
       if (!res.ok) {
         if (cal.id === 'primary') {
-          throw new Error(`Googleカレンダー取得エラー (${res.status})`);
+          throw new Error(translate(locale, 'cal.errFetch', { status: res.status }));
         }
         return [] as ExternalCalendarEvent[];
       }
@@ -250,7 +263,7 @@ export async function fetchGoogleCalendarEvents(
             : startMs + 24 * 60 * 60 * 1000;
           list.push({
             id: `${cal.id}:${item.id ?? list.length}`,
-            title: item.summary || '予定あり',
+            title: item.summary || busyFallbackTitle,
             startMs,
             endMs: Math.max(startMs + 24 * 60 * 60 * 1000, endMs),
             allDay: true,
@@ -262,7 +275,7 @@ export async function fetchGoogleCalendarEvents(
           if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
             list.push({
               id: `${cal.id}:${item.id ?? list.length}`,
-              title: item.summary || '予定あり',
+              title: item.summary || busyFallbackTitle,
               startMs,
               endMs: Math.max(startMs + 15 * 60 * 1000, endMs),
               allDay: false,
@@ -289,8 +302,120 @@ export async function fetchGoogleCalendarEvents(
   return out.sort((a, b) => a.startMs - b.startMs);
 }
 
+const SAMPLE_DATE_TITLES: Record<Locale, readonly string[]> = {
+  ja: [
+    'ゼミ発表準備',
+    'アルバイト（終日）',
+    '歯医者・用事',
+    '実家へ帰省',
+    '授業・レポート締切',
+    '友人との食事',
+    'アルバイト',
+  ],
+  en: [
+    'Seminar prep',
+    'Part-time shift (All day)',
+    'Dentist & errands',
+    'Family visit',
+    'Lecture & report due',
+    'Dinner with friends',
+    'Part-time shift',
+  ],
+  zh: [
+    '研讨会准备',
+    '兼职（全天）',
+    '看牙 / 办事',
+    '回家探亲',
+    '课程与报告截止',
+    '朋友聚餐',
+    '兼职',
+  ],
+  'zh-TW': [
+    '研討會準備',
+    '打工（全天）',
+    '看牙 / 辦事',
+    '返家探親',
+    '課程與報告截止',
+    '朋友聚餐',
+    '打工',
+  ],
+  ko: [
+    '세미나 발표 준비',
+    '아르바이트 (종일)',
+    '치과 · 개인 용무',
+    '본가 방문',
+    '수업 · 과제 마감',
+    '친구와 식사',
+    '아르바이트',
+  ],
+  es: [
+    'Prep. seminario',
+    'Turno trabajo (Todo el día)',
+    'Dentista y recados',
+    'Visita familiar',
+    'Clase y entrega',
+    'Cena con amigos',
+    'Turno trabajo',
+  ],
+};
+
+const SAMPLE_TIME_TITLES: Record<Locale, readonly string[]> = {
+  ja: [
+    'ゼミ・授業',
+    'アルバイト',
+    '機材メンテ・買出し',
+    '研究室ミーティング',
+    '終日予定（帰省）',
+    '講義・演習',
+  ],
+  en: [
+    'Seminar & lecture',
+    'Part-time shift',
+    'Gear prep & errands',
+    'Lab meeting',
+    'All-day trip',
+    'Workshop & class',
+  ],
+  zh: [
+    '研讨与课程',
+    '兼职',
+    '器材整理与采购',
+    '实验室例会',
+    '全天行程',
+    '课程与实验',
+  ],
+  'zh-TW': [
+    '研討與課程',
+    '打工',
+    '器材整理與採買',
+    '實驗室會議',
+    '全天行程',
+    '課程與實習',
+  ],
+  ko: [
+    '세미나 · 수업',
+    '아르바이트',
+    '장비 점검 · 준비',
+    '연구실 미팅',
+    '종일 일정',
+    '강의 · 실습',
+  ],
+  es: [
+    'Clase y seminario',
+    'Trabajo',
+    'Preparar equipo',
+    'Reunión de grupo',
+    'Viaje (todo el día)',
+    'Taller y clase',
+  ],
+};
+
 /** Generate realistic sample busy events aligned to the current poll's candidate dates for quick testing. */
-export function buildSampleCalendarEvents(event: PollEvent): ExternalCalendarEvent[] {
+export function buildSampleCalendarEvents(
+  event: PollEvent,
+  locale: Locale = 'ja',
+): ExternalCalendarEvent[] {
+  const sampleSource = translate(locale, 'cal.sampleSourceLabel');
   const dates =
     event.candidateDates.length > 0
       ? event.candidateDates
@@ -313,7 +438,7 @@ export function buildSampleCalendarEvents(event: PollEvent): ExternalCalendarEve
       startMs: new Date(p.year, p.month - 1, p.day, startH, startM, 0).getTime(),
       endMs: new Date(p.year, p.month - 1, p.day, endH, endM, 0).getTime(),
       allDay: false,
-      source: 'サンプル予定',
+      source: sampleSource,
     };
   };
 
@@ -326,7 +451,7 @@ export function buildSampleCalendarEvents(event: PollEvent): ExternalCalendarEve
       startMs,
       endMs: startMs + 24 * 60 * 60 * 1000,
       allDay: true,
-      source: 'サンプル予定',
+      source: sampleSource,
     };
   };
 
@@ -335,15 +460,7 @@ export function buildSampleCalendarEvents(event: PollEvent): ExternalCalendarEve
   if (event.granularity === 'date') {
     const list: ExternalCalendarEvent[] = [];
     const idxList = [2, 5, 9, 14, 17, 23, 25];
-    const titles = [
-      'ゼミ発表準備',
-      'アルバイト（終日）',
-      '歯医者・用事',
-      '実家へ帰省',
-      '授業・レポート締切',
-      '友人との食事',
-      'アルバイト',
-    ];
+    const titles = SAMPLE_DATE_TITLES[locale] ?? SAMPLE_DATE_TITLES.en;
     idxList.forEach((idx, i) => {
       if (idx < dates.length) {
         list.push(
@@ -358,21 +475,22 @@ export function buildSampleCalendarEvents(event: PollEvent): ExternalCalendarEve
 
   // Time or period granularity: realistic mix across candidate days
   const list: ExternalCalendarEvent[] = [];
+  const tTitles = SAMPLE_TIME_TITLES[locale] ?? SAMPLE_TIME_TITLES.en;
   if (dates[0]) {
-    list.push(makeTimed('sample-t1', pick(0), 10, 0, 12, 0, 'ゼミ・授業'));
-    list.push(makeTimed('sample-t2', pick(0), 17, 0, 21, 0, 'アルバイト'));
+    list.push(makeTimed('sample-t1', pick(0), 10, 0, 12, 0, tTitles[0]));
+    list.push(makeTimed('sample-t2', pick(0), 17, 0, 21, 0, tTitles[1]));
   }
   if (dates[1]) {
-    list.push(makeTimed('sample-t3', pick(1), 10, 0, 12, 0, '機材メンテ・買出し'));
+    list.push(makeTimed('sample-t3', pick(1), 10, 0, 12, 0, tTitles[2]));
   }
   if (dates[2]) {
-    list.push(makeTimed('sample-t4', pick(2), 13, 0, 17, 0, '研究室ミーティング'));
+    list.push(makeTimed('sample-t4', pick(2), 13, 0, 17, 0, tTitles[3]));
   }
   if (dates[3]) {
-    list.push(makeAllDay('sample-t5', pick(3), '終日予定（帰省）'));
+    list.push(makeAllDay('sample-t5', pick(3), tTitles[4]));
   }
   if (dates[4]) {
-    list.push(makeTimed('sample-t6', pick(4), 10, 0, 15, 0, '講義・演習'));
+    list.push(makeTimed('sample-t6', pick(4), 10, 0, 15, 0, tTitles[5]));
   }
   return list;
 }
@@ -473,8 +591,11 @@ export function computeAutoFillFreeMarks(
   return next;
 }
 
-export function formatExternalEventTime(ev: ExternalCalendarEvent): string {
-  if (ev.allDay) return '終日';
+export function formatExternalEventTime(
+  ev: ExternalCalendarEvent,
+  locale: Locale = 'ja',
+): string {
+  if (ev.allDay) return translate(locale, 'cal.allDayTag');
   const s = new Date(ev.startMs);
   const e = new Date(ev.endMs);
   return `${minutesToHHMM(s.getHours() * 60 + s.getMinutes())}–${minutesToHHMM(
@@ -509,6 +630,7 @@ export function buildMergedBusyLayout(
   externalEvents: ExternalCalendarEvent[],
   busyMap: Map<string, ExternalCalendarEvent[]>,
   treatAllDayAsBusy: boolean,
+  locale: Locale = 'ja',
 ): { blocks: MergedBusyBlock[]; bufferCells: BufferOnlyCell[] } {
   if (event.granularity === 'date' || externalEvents.length === 0) {
     return { blocks: [], bufferCells: [] };
@@ -571,7 +693,7 @@ export function buildMergedBusyLayout(
           startRow: span.startRow,
           endRow: span.endRow,
           title: span.ev.title,
-          timeText: formatExternalEventTime(span.ev),
+          timeText: formatExternalEventTime(span.ev, locale),
           allDay: span.ev.allDay,
           extraCount: 0,
         });

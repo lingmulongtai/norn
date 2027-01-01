@@ -28,7 +28,18 @@
   body {
     background-color: var(--paper-bg);
     color: var(--ink);
-    font-family: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family:
+      'Inter',
+      'Noto Sans JP',
+      'PingFang SC',
+      'PingFang TC',
+      'Hiragino Sans',
+      'Apple SD Gothic Neo',
+      'Malgun Gothic',
+      'Microsoft YaHei',
+      -apple-system,
+      BlinkMacSystemFont,
+      sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -87,6 +98,12 @@
 .lg-round {
   padding: 0;
   aspect-ratio: 1;
+}
+
+@media (max-width: 639px) {
+  .lg-compact-mobile {
+    --lg-button-padding: 9px;
+  }
 }
 
 /* Apple-inspired soft tactile input & inset-grouped form surfaces */

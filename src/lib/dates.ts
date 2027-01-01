@@ -6,6 +6,7 @@ import type {
   SlotAggregate,
   TimeConfig,
 } from '../types';
+import { getDefaultPeriods, type Locale } from './i18n';
 
 export interface CalendarCell {
   iso: string;
@@ -26,6 +27,79 @@ export interface TimeRowSpec {
 }
 
 export const WEEKDAYS_JA = ['月', '火', '水', '木', '金', '土', '日'] as const;
+
+const WEEKDAYS_BY_LOCALE: Record<Locale, readonly string[]> = {
+  ja: ['月', '火', '水', '木', '金', '土', '日'],
+  en: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  zh: ['一', '二', '三', '四', '五', '六', '日'],
+  'zh-TW': ['一', '二', '三', '四', '五', '六', '日'],
+  ko: ['월', '화', '수', '목', '금', '토', '일'],
+  es: ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'],
+};
+
+const EN_MONTHS_LONG = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+const EN_MONTHS_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+const ES_MONTHS_LONG = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+] as const;
+
+const ES_MONTHS_SHORT = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+] as const;
+
+export function getWeekdays(locale: Locale = 'ja'): readonly string[] {
+  return WEEKDAYS_BY_LOCALE[locale] ?? WEEKDAYS_BY_LOCALE.en;
+}
 
 export function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
@@ -94,23 +168,93 @@ export function buildMonthGrid(ym: string): { cells: CalendarCell[]; rows: numbe
   return { cells, rows };
 }
 
-export function formatMonthHeading(ym: string): string {
+export function formatMonthHeading(ym: string, locale: Locale = 'ja'): string {
   const { year, month } = parseYearMonth(ym);
-  return `${year}年${month}月`;
+  if (locale === 'ja' || locale === 'zh' || locale === 'zh-TW') {
+    return `${year}年${month}月`;
+  }
+  if (locale === 'ko') {
+    return `${year}년 ${month}월`;
+  }
+  if (locale === 'es') {
+    return `${ES_MONTHS_LONG[month - 1] ?? ''} ${year}`;
+  }
+  return `${EN_MONTHS_LONG[month - 1] ?? ''} ${year}`;
 }
 
-export function formatDateJa(iso: string): string {
+export function formatDateJa(iso: string, locale: Locale = 'ja'): string {
   const { year, month, day } = parseIsoDate(iso);
   const d = new Date(year, month - 1, day);
-  const dow = WEEKDAYS_JA[(d.getDay() + 6) % 7];
-  return `${month}月${day}日（${dow}）`;
+  const dow = getWeekdays(locale)[(d.getDay() + 6) % 7];
+  if (locale === 'ja' || locale === 'zh' || locale === 'zh-TW') {
+    return `${month}月${day}日（${dow}）`;
+  }
+  if (locale === 'ko') {
+    return `${month}월 ${day}일 (${dow})`;
+  }
+  if (locale === 'es') {
+    return `${day} ${ES_MONTHS_SHORT[month - 1] ?? ''} (${dow})`;
+  }
+  return `${EN_MONTHS_SHORT[month - 1] ?? ''} ${day} (${dow})`;
 }
 
-export function formatDateShortJa(iso: string): string {
+export function formatDateShortJa(iso: string, locale: Locale = 'ja'): string {
   const { year, month, day } = parseIsoDate(iso);
   const d = new Date(year, month - 1, day);
-  const dow = WEEKDAYS_JA[(d.getDay() + 6) % 7];
-  return `${month}/${day} (${dow})`;
+  const dow = getWeekdays(locale)[(d.getDay() + 6) % 7];
+  if (locale === 'ja' || locale === 'zh' || locale === 'zh-TW' || locale === 'ko') {
+    return `${month}/${day} (${dow})`;
+  }
+  if (locale === 'es') {
+    return `${day} ${ES_MONTHS_SHORT[month - 1] ?? ''} (${dow})`;
+  }
+  return `${EN_MONTHS_SHORT[month - 1] ?? ''} ${day} (${dow})`;
+}
+
+export function formatColDateHeader(
+  iso: string,
+  locale: Locale = 'ja',
+): { md: string; dow: string } {
+  const { year, month, day } = parseIsoDate(iso);
+  const d = new Date(year, month - 1, day);
+  const dow = getWeekdays(locale)[(d.getDay() + 6) % 7];
+  if (locale === 'en') {
+    return { md: `${EN_MONTHS_SHORT[month - 1] ?? ''} ${day}`, dow };
+  }
+  if (locale === 'es') {
+    return { md: `${day} ${ES_MONTHS_SHORT[month - 1] ?? ''}`, dow };
+  }
+  return { md: `${month}/${day}`, dow };
+}
+
+export function formatCalendarDayAria(
+  month: number,
+  day: number,
+  locale: Locale = 'ja',
+): string {
+  if (locale === 'ja' || locale === 'zh' || locale === 'zh-TW') return `${month}月${day}日`;
+  if (locale === 'ko') return `${month}월 ${day}일`;
+  if (locale === 'es') return `${day} ${ES_MONTHS_SHORT[month - 1] ?? ''}`;
+  return `${EN_MONTHS_SHORT[month - 1] ?? ''} ${day}`;
+}
+
+export function formatCreatedDateLocalized(iso: string, locale: Locale = 'ja'): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10).replace(/-/g, '/');
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  const day = d.getDate();
+  if (locale === 'en') {
+    return `${EN_MONTHS_SHORT[m - 1] ?? ''} ${day}, ${y}`;
+  }
+  if (locale === 'es') {
+    return `${day} ${ES_MONTHS_SHORT[m - 1] ?? ''} ${y}`;
+  }
+  return `${y}/${pad2(m)}/${pad2(day)}`;
+}
+
+export function formatRangeSeparator(locale: Locale = 'ja'): string {
+  return locale === 'ja' ? '〜' : '–';
 }
 
 export function getMonthDates(ym: string): string[] {
@@ -144,16 +288,11 @@ export function getUpcomingRange(startDate: Date, days: number): string[] {
 export function buildTimeRows(
   granularity: 'period' | 'time',
   timeConfig: TimeConfig,
+  locale: Locale = 'ja',
 ): TimeRowSpec[] {
   if (granularity === 'period') {
     const periods: PeriodOption[] =
-      timeConfig.periods.length > 0
-        ? timeConfig.periods
-        : [
-            { id: 'morning', label: '午前', start: '09:00', end: '12:00' },
-            { id: 'afternoon', label: '午後', start: '13:00', end: '17:00' },
-            { id: 'evening', label: '夜', start: '18:00', end: '21:00' },
-          ];
+      timeConfig.periods.length > 0 ? timeConfig.periods : getDefaultPeriods(locale);
     return periods.map((p) => ({
       id: p.id,
       label: p.label,
@@ -203,29 +342,36 @@ export function getAllValidSlotKeys(event: PollEvent): string[] {
   return keys;
 }
 
-export function formatSlotKeyJa(event: PollEvent, slotKey: string): string {
+export function formatSlotKeyJa(
+  event: PollEvent,
+  slotKey: string,
+  locale: Locale = 'ja',
+): string {
+  const sep = formatRangeSeparator(locale);
   if (event.granularity === 'date') {
-    return formatDateJa(slotKey);
+    return formatDateJa(slotKey, locale);
   }
   if (event.granularity === 'period') {
     const [date, pid] = slotKey.split('@');
     const period = event.timeConfig.periods.find((p) => p.id === pid);
     const suffix = period
       ? period.start && period.end
-        ? `${period.label}（${period.start}–${period.end}）`
+        ? locale === 'ja' || locale === 'zh' || locale === 'zh-TW'
+          ? `${period.label}（${period.start}–${period.end}）`
+          : `${period.label} (${period.start}–${period.end})`
         : period.label
       : pid;
-    return `${formatDateJa(date)} ${suffix}`;
+    return `${formatDateJa(date, locale)} ${suffix}`;
   }
   // time mode: either "YYYY-MM-DDTHH:MM" or merged "YYYY-MM-DDTHH:MM~HH:MM"
   const [date, timePart = ''] = slotKey.split('T');
   if (timePart.includes('~')) {
     const [s, e] = timePart.split('~');
-    return `${formatDateJa(date)} ${s}〜${e}`;
+    return `${formatDateJa(date, locale)} ${s}${sep}${e}`;
   }
   const startMin = hhmmToMinutes(timePart);
   const endMin = startMin + event.timeConfig.stepMinutes;
-  return `${formatDateJa(date)} ${timePart}〜${minutesToHHMM(endMin)}`;
+  return `${formatDateJa(date, locale)} ${timePart}${sep}${minutesToHHMM(endMin)}`;
 }
 
 export function computeSlotAggregates(
@@ -279,8 +425,13 @@ export function computeSlotAggregates(
  * In 'time' mode, adjacent slots with the exact same OK + Maybe participant set are merged
  * into clean time ranges like "3/14 (日) 13:00〜16:00".
  */
-export function getTopCandidateBlocks(event: PollEvent, limit = 5): CandidateBlock[] {
+export function getTopCandidateBlocks(
+  event: PollEvent,
+  limit = 5,
+  locale: Locale = 'ja',
+): CandidateBlock[] {
   const aggMap = computeSlotAggregates(event);
+  const sep = formatRangeSeparator(locale);
 
   if (event.granularity === 'date') {
     return Array.from(aggMap.values())
@@ -295,7 +446,7 @@ export function getTopCandidateBlocks(event: PollEvent, limit = 5): CandidateBlo
         id: d.key,
         date: d.date,
         slotKeys: [d.key],
-        label: formatDateShortJa(d.date),
+        label: formatDateShortJa(d.date, locale),
         ok: d.ok,
         maybe: d.maybe,
         okCount: d.okCount,
@@ -322,7 +473,7 @@ export function getTopCandidateBlocks(event: PollEvent, limit = 5): CandidateBlo
           id: d.key,
           date: d.date,
           slotKeys: [d.key],
-          label: `${formatDateShortJa(d.date)} ${pLabel}`,
+          label: `${formatDateShortJa(d.date, locale)} ${pLabel}`,
           shortTimeLabel: period?.start && period?.end ? `${period.start}–${period.end}` : pLabel,
           startMinute: period?.start ? hhmmToMinutes(period.start) : undefined,
           endMinute: period?.end ? hhmmToMinutes(period.end) : undefined,
@@ -337,7 +488,7 @@ export function getTopCandidateBlocks(event: PollEvent, limit = 5): CandidateBlo
   }
 
   // Time-slot mode: merge consecutive slots per date that share the same participant signature
-  const rows = buildTimeRows('time', event.timeConfig);
+  const rows = buildTimeRows('time', event.timeConfig, locale);
   const blocks: CandidateBlock[] = [];
 
   for (const date of event.candidateDates) {
@@ -359,8 +510,8 @@ export function getTopCandidateBlocks(event: PollEvent, limit = 5): CandidateBlo
         id,
         date,
         slotKeys: run.keys,
-        label: `${formatDateShortJa(date)} ${startStr}〜${endStr}`,
-        shortTimeLabel: `${startStr}〜${endStr}`,
+        label: `${formatDateShortJa(date, locale)} ${startStr}${sep}${endStr}`,
+        shortTimeLabel: `${startStr}${sep}${endStr}`,
         startMinute: run.startMin,
         endMinute: run.endMin,
         ok: run.agg.ok,
@@ -516,16 +667,20 @@ export function downloadIcsFile(event: PollEvent, slotKey: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function formatDeadlineJa(raw: string): string {
+export function formatDeadlineJa(raw: string, locale: Locale = 'ja'): string {
   const datePart = raw.slice(0, 10);
   const timePart = raw.length >= 16 && raw[10] === 'T' ? raw.slice(11, 16) : null;
-  return timePart ? `${formatDateJa(datePart)} ${timePart}` : formatDateJa(datePart);
+  return timePart
+    ? `${formatDateJa(datePart, locale)} ${timePart}`
+    : formatDateJa(datePart, locale);
 }
 
-export function formatDeadlineShortJa(raw: string): string {
+export function formatDeadlineShortJa(raw: string, locale: Locale = 'ja'): string {
   const datePart = raw.slice(0, 10);
   const timePart = raw.length >= 16 && raw[10] === 'T' ? raw.slice(11, 16) : null;
-  return timePart ? `${formatDateShortJa(datePart)} ${timePart}` : formatDateShortJa(datePart);
+  return timePart
+    ? `${formatDateShortJa(datePart, locale)} ${timePart}`
+    : formatDateShortJa(datePart, locale);
 }
 
 export function isEventClosed(event: PollEvent): boolean {

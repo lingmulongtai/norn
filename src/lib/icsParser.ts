@@ -265,6 +265,7 @@ export function parseIcsText(
   windowStartMs: number,
   windowEndMs: number,
   source: string,
+  fallbackTitle = 'Busy',
 ): ExternalCalendarEvent[] {
   const lines = unfoldIcsLines(icsText);
   const events: ExternalCalendarEvent[] = [];
@@ -321,7 +322,7 @@ export function parseIcsText(
 
         const base: ExternalCalendarEvent = {
           id: uid || `ev-${counter}`,
-          title: summary || '予定あり',
+          title: summary || fallbackTitle,
           startMs,
           endMs,
           allDay,
