@@ -35,6 +35,8 @@ interface TopBarProps {
   route: 'home' | 'new' | 'poll' | 'edit' | 'legal';
   currentEventId?: string;
   hasCover?: boolean;
+  /** Embedded inside the left studio column so the right inspector panel can extend full-height */
+  embedded?: boolean;
   isOrganizer?: boolean;
   items: MyEventItem[];
   onGoHome: () => void;
@@ -53,6 +55,7 @@ export function TopBar({
   route,
   currentEventId,
   hasCover = false,
+  embedded = false,
   isOrganizer = false,
   items,
   onGoHome,
@@ -74,6 +77,7 @@ export function TopBar({
   };
 
   const compactHeader = route === 'poll' || route === 'new' || route === 'edit';
+  const tightPollDesktop = embedded && route === 'poll';
   const primaryBtnTint = resolvedTheme === 'dark' ? '#f4f6f3' : '#17161b';
   const primaryBtnColor = resolvedTheme === 'dark' ? '#14151a' : '#fefffd';
 
@@ -82,15 +86,25 @@ export function TopBar({
 
   return (
     <header
-      className={`sticky top-0 z-40 w-full transition-colors duration-200 ${
-        hasCover
-          ? 'bg-transparent'
-          : resolvedTheme === 'dark'
-            ? 'bg-gradient-to-b from-[#0f1014]/92 via-[#0f1014]/72 to-transparent'
-            : 'bg-gradient-to-b from-[#f9fbf8]/92 via-[#f9fbf8]/72 to-transparent'
-      }`}
+      className={
+        embedded
+          ? 'sticky top-0 z-40 w-full shrink-0 transition-colors duration-200 lg:static lg:z-20'
+          : `sticky top-0 z-40 w-full transition-colors duration-200 ${
+              hasCover
+                ? 'bg-transparent'
+                : resolvedTheme === 'dark'
+                  ? 'bg-gradient-to-b from-[#0f1014]/92 via-[#0f1014]/72 to-transparent'
+                  : 'bg-gradient-to-b from-[#f9fbf8]/92 via-[#f9fbf8]/72 to-transparent'
+            }`
+      }
     >
-      <div className="mx-auto flex w-full max-w-[1100px] items-center justify-between gap-2 px-4 pt-4 pb-4 sm:gap-4 sm:px-8 sm:pt-5 sm:pb-5">
+      <div
+        className={
+          embedded
+            ? 'flex w-full items-center justify-between gap-2 pt-3.5 pb-4 sm:gap-3 lg:pt-1 lg:pb-5'
+            : 'mx-auto flex w-full max-w-[1160px] items-center justify-between gap-2 px-4 pt-4 pb-4 sm:gap-4 sm:px-8 sm:pt-5 sm:pb-5'
+        }
+      >
         {/* Left: Unboxed, bold norn brand title & subtitle (pointer-cursor link to Home) */}
         <a
           href="/"
@@ -100,7 +114,7 @@ export function TopBar({
             onGoHome();
           }}
           aria-label={t('brand.ariaHome')}
-          className="focus-ring cover-brand-pill group flex min-w-0 cursor-pointer items-center gap-2.5 text-left no-underline transition-opacity hover:opacity-80 sm:gap-3.5"
+          className="focus-ring group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl text-left no-underline transition-opacity hover:opacity-75 sm:gap-3"
         >
           <NornMark
             className={
@@ -127,7 +141,9 @@ export function TopBar({
               }
             >
               <span>{t('brand.subtitle')}</span>
-              <span className="hidden sm:inline"> · by lingmulongtai</span>
+              {!tightPollDesktop && (
+                <span className="hidden sm:inline"> · by lingmulongtai</span>
+              )}
             </span>
           </span>
         </a>
@@ -156,9 +172,11 @@ export function TopBar({
               >
                 <span
                   className={
-                    compactHeader
-                      ? 'hidden text-[13px] font-medium sm:inline'
-                      : 'text-[13px] font-medium'
+                    tightPollDesktop
+                      ? 'hidden text-[13px] font-medium xl:inline'
+                      : compactHeader
+                        ? 'hidden text-[13px] font-medium sm:inline'
+                        : 'text-[13px] font-medium'
                   }
                 >
                   {t('topbar.list')}
@@ -226,14 +244,26 @@ export function TopBar({
                 {copiedKind ? (
                   <>
                     <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                    <span className="hidden text-[13px] font-medium sm:inline">
+                    <span
+                      className={
+                        tightPollDesktop
+                          ? 'hidden text-[13px] font-medium xl:inline'
+                          : 'hidden text-[13px] font-medium sm:inline'
+                      }
+                    >
                       {t('topbar.copied')}
                     </span>
                   </>
                 ) : (
                   <>
                     <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span className="hidden text-[13px] font-medium sm:inline">
+                    <span
+                      className={
+                        tightPollDesktop
+                          ? 'hidden text-[13px] font-medium xl:inline'
+                          : 'hidden text-[13px] font-medium sm:inline'
+                      }
+                    >
                       {t('topbar.shareUrl')}
                     </span>
                   </>
@@ -292,7 +322,13 @@ export function TopBar({
               className="lg-compact-mobile"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-              <span className="hidden text-[13px] font-medium sm:inline">
+              <span
+                className={
+                  tightPollDesktop
+                    ? 'hidden text-[13px] font-medium xl:inline'
+                    : 'hidden text-[13px] font-medium sm:inline'
+                }
+              >
                 {t('topbar.new')}
               </span>
             </GlassButton>

@@ -1,3 +1,4 @@
+import { refreshGlass } from '@glass-hq/liquid-glass';
 import {
   GlassButton,
   GlassGroup,
@@ -29,7 +30,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   deleteResponseApi,
@@ -75,6 +76,7 @@ import { QrShareDialog } from './QrShareDialog';
 import { ResultsMatrixView } from './ResultsMatrixView';
 
 interface PollViewProps {
+  headerSlot?: React.ReactNode;
   event: PollEvent;
   viewMode: 'answer' | 'results';
   justCreated?: boolean;
@@ -112,6 +114,7 @@ function expandDecidedSlotKeys(event: PollEvent, decided: string | null): Set<st
 }
 
 export function PollView({
+  headerSlot,
   event,
   viewMode,
   justCreated = false,
@@ -183,6 +186,14 @@ export function PollView({
   const [bufferMinutes, setBufferMinutes] = useState<number>(30);
   const [treatAllDayAsBusy, setTreatAllDayAsBusy] = useState<boolean>(true);
   const [hoveredBusyKey, setHoveredBusyKey] = useState<string | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const handlePanelScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      refreshGlass();
+    });
+  }, []);
 
   const closed = isEventClosed(event);
   const creatorToken = getTrackedEvent(event.id)?.creatorToken;
@@ -852,68 +863,72 @@ export function PollView({
           : t('common.granularity.minutes', { minutes: event.timeConfig.stepMinutes });
 
   return (
-    <main className="mx-auto w-full max-w-[1100px] px-4 pb-16 sm:px-8">
-      {/* Newly created share banner */}
-      {justCreated && (
-        <div className="animate-gentle-in mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--hairline-strong)] bg-[var(--card-bg)] px-4 py-3 shadow-sm">
-          <div className="text-[13.5px] text-[#17161b]">
-            <span className="font-semibold">{t('poll.createdBannerLead')}</span>
-            <span className="ml-1.5 text-[#5e605c]">{t('poll.createdBannerSub')}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <GlassButton
-              type="button"
-              tint={primaryTint}
-              style={{ color: primaryColor }}
-              onClick={() => onCopyUrl('answer')}
-              className="text-[12px] font-medium"
-            >
-              <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>{t('poll.copyAnswerBtn')}</span>
-            </GlassButton>
-            <GlassButton
-              type="button"
-              onClick={() => void copyPlainText(inviteMessage, t('qr.toastCopiedInvite'))}
-              className="text-[12px] font-medium"
-            >
-              <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>{t('qr.copyInviteText')}</span>
-            </GlassButton>
-            <GlassButton
-              type="button"
-              onClick={onOpenQr}
-              className="text-[12px] font-medium"
-            >
-              <QrCode className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>QR</span>
-            </GlassButton>
-            {manageUrl && (
-              <GlassButton
-                type="button"
-                onClick={() => onCopyUrl('manage')}
-                className="text-[12px] font-medium"
-              >
-                <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>{t('poll.copyManageBtn')}</span>
-              </GlassButton>
+    <main className="mx-auto flex w-full max-w-[1160px] flex-1 flex-col px-4 pb-12 sm:px-8 lg:min-h-0 lg:overflow-hidden lg:pt-4 lg:pb-3">
+      <div className="flex flex-1 flex-col gap-7 lg:min-h-0 lg:flex-row lg:items-stretch lg:gap-7">
+        {/* Left primary stage: Embedded TopBar + Mode Switcher + Stationary Double-Bezel Liquid Surface */}
+        <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
+          {headerSlot}
+          <section
+            onScroll={handlePanelScroll}
+            className="studio-scroll w-full flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1"
+          >
+            {/* Newly created share banner */}
+            {justCreated && (
+              <div className="animate-gentle-in mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--hairline-strong)] bg-[var(--card-bg)] px-4 py-2.5 shadow-sm">
+                <div className="text-[13px] text-[#17161b]">
+                  <span className="font-semibold">{t('poll.createdBannerLead')}</span>
+                  <span className="ml-1.5 text-[#5e605c]">{t('poll.createdBannerSub')}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <GlassButton
+                    type="button"
+                    tint={primaryTint}
+                    style={{ color: primaryColor }}
+                    onClick={() => onCopyUrl('answer')}
+                    className="text-[12px] font-medium"
+                  >
+                    <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>{t('poll.copyAnswerBtn')}</span>
+                  </GlassButton>
+                  <GlassButton
+                    type="button"
+                    onClick={() => void copyPlainText(inviteMessage, t('qr.toastCopiedInvite'))}
+                    className="text-[12px] font-medium"
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>{t('qr.copyInviteText')}</span>
+                  </GlassButton>
+                  <GlassButton
+                    type="button"
+                    onClick={onOpenQr}
+                    className="text-[12px] font-medium"
+                  >
+                    <QrCode className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>QR</span>
+                  </GlassButton>
+                  {manageUrl && (
+                    <GlassButton
+                      type="button"
+                      onClick={() => onCopyUrl('manage')}
+                      className="text-[12px] font-medium"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{t('poll.copyManageBtn')}</span>
+                    </GlassButton>
+                  )}
+                  {onDismissCreated && (
+                    <GlassButton
+                      type="button"
+                      aria-label={t('common.close')}
+                      onClick={onDismissCreated}
+                      className="lg-round"
+                    >
+                      <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </GlassButton>
+                  )}
+                </div>
+              </div>
             )}
-            {onDismissCreated && (
-              <GlassButton
-                type="button"
-                aria-label={t('common.close')}
-                onClick={onDismissCreated}
-                className="lg-round"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </GlassButton>
-            )}
-          </div>
-        </div>
-      )}
-
-      <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-6">
-        {/* Left primary stage: Mode Switcher + Double-Bezel Liquid Surface (or Matrix Table) */}
-        <section className="w-full flex-1 lg:max-w-[616px]">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 px-1">
             <GlassSegmented
               glass
@@ -1195,12 +1210,13 @@ export function PollView({
               )}
             </div>
           </div>
-        </section>
+          </section>
+        </div>
 
-        {/* Right contextual panel */}
-        <aside className="cover-side-panel w-full shrink-0 lg:-mt-5 lg:w-[402px]">
+        {/* Right full-height contextual inspector panel (internally scrollable on desktop) */}
+        <aside className="cover-side-panel flex w-full shrink-0 flex-col lg:h-full lg:w-[404px] lg:overflow-hidden">
           {/* Event meta header */}
-          <div className="border-b border-[var(--hairline)] pb-5">
+          <div className="shrink-0 border-b border-[var(--hairline)] px-4 pt-4 pb-4 lg:px-[22px] lg:pt-5 lg:pb-4">
             <div className="flex items-start justify-between gap-2.5">
               <h1 className="text-[20px] leading-snug font-semibold tracking-[-0.02em] text-[#17161b]">
                 {event.title}
@@ -1401,6 +1417,10 @@ export function PollView({
             )}
           </div>
 
+          <div
+            onScroll={handlePanelScroll}
+            className="studio-scroll flex-1 px-4 pb-5 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:pb-5"
+          >
           {viewMode === 'answer' ? (
             /* Answer / Edit Form Panel */
             <div className="pt-5">
@@ -2114,6 +2134,7 @@ export function PollView({
               </div>
             </div>
           )}
+          </div>
         </aside>
       </div>
 

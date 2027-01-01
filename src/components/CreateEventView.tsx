@@ -60,6 +60,7 @@ import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 
 interface CreateEventViewProps {
+  headerSlot?: React.ReactNode;
   editingEvent?: PollEvent | null;
   creatorToken?: string;
   initialTemplate?: PollEvent | null;
@@ -118,6 +119,7 @@ function makeCustomSlotId(): string {
 }
 
 export function CreateEventView({
+  headerSlot,
   editingEvent = null,
   creatorToken,
   initialTemplate = null,
@@ -221,6 +223,14 @@ export function CreateEventView({
 
   // Advanced options
   const calendarSectionRef = useRef<HTMLElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const handlePanelScroll = () => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      refreshGlass();
+    });
+  };
   const [advancedOpen, setAdvancedOpen] = useState(() =>
     Boolean(
       editingEvent?.deadline ||
@@ -730,10 +740,16 @@ export function CreateEventView({
   };
 
   return (
-    <main className="mx-auto w-full max-w-[1100px] px-4 pt-1 pb-16 sm:px-8">
-      <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-6">
-        {/* Left: Double-Bezel Liquid Calendar (or Live Preview) */}
-        <section ref={calendarSectionRef} className="w-full flex-1 lg:max-w-[616px]">
+    <main className="mx-auto flex w-full max-w-[1160px] flex-1 flex-col px-4 pb-12 sm:px-8 lg:min-h-0 lg:overflow-hidden lg:pt-4 lg:pb-3">
+      <div className="flex flex-1 flex-col gap-7 lg:min-h-0 lg:flex-row lg:items-stretch lg:gap-7">
+        {/* Left: Embedded TopBar + Stationary Double-Bezel Liquid Calendar (or Live Preview) */}
+        <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
+          {headerSlot}
+          <section
+            ref={calendarSectionRef}
+            onScroll={handlePanelScroll}
+            className="studio-scroll w-full flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1"
+          >
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-1">
             {pickingDeadline ? (
               <span className="cover-caption-pill inline-flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
@@ -915,11 +931,12 @@ export function CreateEventView({
               />
             </div>
           </div>
-        </section>
+          </section>
+        </div>
 
-        {/* Right: Apple-inspired Poll Creation / Edit Studio Form */}
-        <aside className="cover-side-panel w-full shrink-0 lg:-mt-5 lg:w-[420px]">
-          <div className="border-b border-[var(--hairline)] pb-4">
+        {/* Right: Full-height Inspector Panel (internally scrollable on desktop so calendar stays fixed) */}
+        <aside className="cover-side-panel flex w-full shrink-0 flex-col lg:h-full lg:w-[420px] lg:overflow-hidden">
+          <div className="shrink-0 border-b border-[var(--hairline)] px-4 pt-4 pb-3.5 lg:px-[22px] lg:pt-5 lg:pb-4">
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#17161b]">
               {isEditMode ? t('create.headingEdit') : t('create.headingCreate')}
             </h1>
@@ -942,7 +959,11 @@ export function CreateEventView({
             )}
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4 pt-5">
+          <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+            <div
+              onScroll={handlePanelScroll}
+              className="studio-scroll flex-1 space-y-4 px-4 py-4 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:py-4"
+            >
             {/* Event Title */}
             <div>
               <label
@@ -1630,44 +1651,48 @@ export function CreateEventView({
               </div>
             )}
 
-            <div className="flex items-center gap-2 pt-1">
-              {isEditMode && onCancelEdit && (
-                <GlassButton
-                  type="button"
-                  style={{ '--lg-button-height': '42px' } as React.CSSProperties}
-                  onClick={onCancelEdit}
-                  className="shrink-0 text-[13.5px] font-medium"
-                >
-                  {t('common.cancel')}
-                </GlassButton>
-              )}
-              <GlassButton
-                type="submit"
-                tint={primaryTint}
-                style={
-                  {
-                    color: primaryColor,
-                    width: '100%',
-                    '--lg-button-height': '42px',
-                  } as React.CSSProperties
-                }
-                disabled={submitting || !canSubmit}
-                className="flex-1 text-[14px] font-medium"
-              >
-                {submitting
-                  ? isEditMode
-                    ? t('create.submitSaving')
-                    : t('create.submitCreating')
-                  : isEditMode
-                    ? t('create.submitSave')
-                    : t('create.submitCreate')}
-              </GlassButton>
             </div>
-            {!canSubmit && title.trim() && (
-              <p className="mt-1.5 text-center text-[12px] text-[#8a8d87]">
-                {t('create.needCandidateHint')}
-              </p>
-            )}
+
+            <div className="shrink-0 border-t border-[var(--hairline)] px-4 pt-3 pb-4 lg:px-[22px] lg:pt-3.5 lg:pb-5">
+              <div className="flex items-center gap-2">
+                {isEditMode && onCancelEdit && (
+                  <GlassButton
+                    type="button"
+                    style={{ '--lg-button-height': '42px' } as React.CSSProperties}
+                    onClick={onCancelEdit}
+                    className="shrink-0 text-[13.5px] font-medium"
+                  >
+                    {t('common.cancel')}
+                  </GlassButton>
+                )}
+                <GlassButton
+                  type="submit"
+                  tint={primaryTint}
+                  style={
+                    {
+                      color: primaryColor,
+                      width: '100%',
+                      '--lg-button-height': '42px',
+                    } as React.CSSProperties
+                  }
+                  disabled={submitting || !canSubmit}
+                  className="flex-1 text-[14px] font-medium"
+                >
+                  {submitting
+                    ? isEditMode
+                      ? t('create.submitSaving')
+                      : t('create.submitCreating')
+                    : isEditMode
+                      ? t('create.submitSave')
+                      : t('create.submitCreate')}
+                </GlassButton>
+              </div>
+              {!canSubmit && title.trim() && (
+                <p className="mt-1.5 text-center text-[12px] text-[#8a8d87]">
+                  {t('create.needCandidateHint')}
+                </p>
+              )}
+            </div>
           </form>
         </aside>
       </div>

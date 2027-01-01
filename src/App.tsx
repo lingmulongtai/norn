@@ -451,60 +451,74 @@ export function App() {
     route.kind === 'poll' &&
     Boolean(currentEvent?.isOrganizer || getTrackedEvent(route.id)?.creatorToken);
 
+  const isStudioShell =
+    route.kind === 'new' ||
+    (route.kind === 'edit' && Boolean(currentEvent)) ||
+    (route.kind === 'poll' && Boolean(currentEvent));
+
+  const renderTopBar = (embedded: boolean) => (
+    <TopBar
+      route={
+        route.kind === 'privacy' || route.kind === 'terms' ? 'legal' : route.kind
+      }
+      currentEventId={
+        route.kind === 'poll' || route.kind === 'edit' ? route.id : undefined
+      }
+      hasCover={Boolean(activeCover)}
+      embedded={embedded}
+      isOrganizer={isCurrentOrganizer}
+      items={myItems}
+      onGoHome={() =>
+        guardedRun(() => {
+          clearDirty();
+          setCopyTemplate(null);
+          navigate({ kind: 'home' });
+        })
+      }
+      onCreateNew={() =>
+        guardedRun(() => {
+          clearDirty();
+          setCopyTemplate(null);
+          navigate({ kind: 'new' });
+        })
+      }
+      onBackToPoll={
+        route.kind === 'edit'
+          ? () => guardedNavigate({ kind: 'poll', id: route.id, view: 'answer' })
+          : undefined
+      }
+      onSelectEvent={(id, view = 'answer') =>
+        guardedNavigate({ kind: 'poll', id, view })
+      }
+      onCopyUrl={(kind) => void handleCopyUrl(kind)}
+      onOpenQr={route.kind === 'poll' ? () => setQrOpen(true) : undefined}
+      copiedKind={copiedKind}
+    />
+  );
+
   return (
     <GlassProvider
       appearance={theme}
       backdrop={theme === 'dark' ? '#0f1014' : '#f9fbf8'}
     >
       <div
-        className={`relative flex min-h-screen flex-col text-[#17161b] ${
-          activeCover ? 'bg-transparent' : 'bg-[#f9fbf8]'
-        }`}
+        className={`relative flex flex-col text-[#17161b] ${
+          isStudioShell ? 'min-h-screen lg:h-dvh lg:overflow-hidden' : 'min-h-screen'
+        } ${activeCover ? 'bg-transparent' : 'bg-[#f9fbf8]'}`}
       >
-        {/* Full-bleed crisp event background image / preset with top-only header gradient blur */}
+        {/* Full-bleed crisp event background image / preset with smooth top header gradient */}
         <EventBackgroundLayer coverImage={activeCover} />
 
-        {/* Progressive edge blur beneath floating TopBar */}
-        <GlassProgressiveBlur page top={92} max={18} />
+        {/* Progressive edge blur beneath floating TopBar on scrollable pages */}
+        {!isStudioShell && <GlassProgressiveBlur page top={92} max={18} />}
 
-        <TopBar
-          route={
-            route.kind === 'privacy' || route.kind === 'terms' ? 'legal' : route.kind
-          }
-          currentEventId={
-            route.kind === 'poll' || route.kind === 'edit' ? route.id : undefined
-          }
-          hasCover={Boolean(activeCover)}
-          isOrganizer={isCurrentOrganizer}
-          items={myItems}
-          onGoHome={() =>
-            guardedRun(() => {
-              clearDirty();
-              setCopyTemplate(null);
-              navigate({ kind: 'home' });
-            })
-          }
-          onCreateNew={() =>
-            guardedRun(() => {
-              clearDirty();
-              setCopyTemplate(null);
-              navigate({ kind: 'new' });
-            })
-          }
-          onBackToPoll={
-            route.kind === 'edit'
-              ? () => guardedNavigate({ kind: 'poll', id: route.id, view: 'answer' })
-              : undefined
-          }
-          onSelectEvent={(id, view = 'answer') =>
-            guardedNavigate({ kind: 'poll', id, view })
-          }
-          onCopyUrl={(kind) => void handleCopyUrl(kind)}
-          onOpenQr={route.kind === 'poll' ? () => setQrOpen(true) : undefined}
-          copiedKind={copiedKind}
-        />
+        {!isStudioShell && renderTopBar(false)}
 
-        <div className="relative z-10 flex-1">
+        <div
+          className={`relative z-10 flex flex-1 flex-col ${
+            isStudioShell ? 'lg:min-h-0' : ''
+          }`}
+        >
           {route.kind === 'home' ? (
             <MyEventsView
               items={myItems}
@@ -526,6 +540,7 @@ export function App() {
             <TermsView onBack={() => navigate({ kind: 'home' })} />
           ) : route.kind === 'new' ? (
             <CreateEventView
+              headerSlot={renderTopBar(true)}
               initialTemplate={copyTemplate}
               onClearTemplate={() => setCopyTemplate(null)}
               onCoverPreviewChange={handleCoverPreviewChange}
@@ -558,6 +573,7 @@ export function App() {
             </div>
           ) : route.kind === 'edit' ? (
             <CreateEventView
+              headerSlot={renderTopBar(true)}
               editingEvent={currentEvent}
               creatorToken={getTrackedEvent(currentEvent.id)?.creatorToken}
               onCoverPreviewChange={handleCoverPreviewChange}
@@ -575,6 +591,7 @@ export function App() {
             />
           ) : (
             <PollView
+              headerSlot={renderTopBar(true)}
               event={currentEvent}
               viewMode={route.view}
               justCreated={Boolean(route.created)}
@@ -599,7 +616,11 @@ export function App() {
           )}
         </div>
 
-        <footer className="relative z-10 mx-auto flex w-full max-w-[1100px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-[var(--hairline)] px-4 py-6 text-[12px] text-[#8a8d87] sm:px-8">
+        <footer
+          className={`relative z-10 mx-auto flex w-full max-w-[1160px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-[var(--hairline)] px-4 text-[12px] text-[#8a8d87] sm:px-8 ${
+            isStudioShell ? 'py-5 lg:py-3' : 'py-6'
+          }`}
+        >
           <div className="cover-caption-pill flex items-center gap-2">
             <NornMark className="h-[13px] w-[20px] text-[#17161b]" />
             <span className="font-semibold tracking-[-0.02em] text-[#17161b]">
