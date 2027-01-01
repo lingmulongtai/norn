@@ -28,6 +28,7 @@ interface GooeySearchBarProps {
   emptyText?: string;
   loading?: boolean;
   pillHeight?: number;
+  maxDropdownHeight?: number;
   className?: string;
 }
 
@@ -46,6 +47,7 @@ export function GooeySearchBar({
   emptyText,
   loading = false,
   pillHeight = 44,
+  maxDropdownHeight = 228,
   className = '',
 }: GooeySearchBarProps) {
   const rawId = useId();
@@ -519,7 +521,11 @@ export function GooeySearchBar({
       >
         <div ref={listContentRef} className="px-2 pt-1 pb-2.5">
           {items.length > 0 ? (
-            <ul role="listbox" className="max-h-[228px] space-y-0.5 overflow-y-auto">
+            <ul
+              role="listbox"
+              className="space-y-0.5 overflow-y-auto"
+              style={{ maxHeight: `${maxDropdownHeight}px` }}
+            >
               {items.map((item, idx) => {
                 const active = idx === highlightIdx;
                 return (

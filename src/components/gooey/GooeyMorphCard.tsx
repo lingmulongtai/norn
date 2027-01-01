@@ -226,8 +226,8 @@ export function GooeyMorphCard({
 
       // 3. Falling / Retracting Teardrop Circle (gives the exact Video 3 hanging drop silhouette!)
       // Visible strongest while widthP is low (teardrop phase), then absorbed as width blooms!
-      const dropRadius = R * (0.86 - 0.16 * Math.min(1, pW));
-      const maxDropY = cardH - dropRadius - 4;
+      const dropRadius = R * (0.94 - 0.24 * Math.min(1, pW));
+      const maxDropY = cardH - dropRadius - 3;
       const dropCy = R + Math.max(0, maxDropY - R) * Math.min(1.02, pDrop);
       const dropCx =
         align === 'center'
@@ -341,18 +341,18 @@ export function GooeyMorphCard({
       a.targetDrop = 1;
       a.targetHeight = 1;
       wake();
-      // Stage 2: horizontal bloom once droplet has dropped (~115ms)
+      // Stage 2: horizontal bloom once droplet has dropped (~130ms)
       phaseTimersRef.current.push(
         window.setTimeout(() => {
           animRef.current.targetWidth = 1;
           wake();
-        }, 115),
+        }, 130),
       );
-      // Stage 3: staggered content fade-in once silhouette forms (~265ms)
+      // Stage 3: staggered content fade-in once silhouette forms (~280ms)
       phaseTimersRef.current.push(
         window.setTimeout(() => {
           setContentVisible(true);
-        }, 265),
+        }, 280),
       );
     } else {
       // Stage 1: fade content out quickly & pinch width inward first (inverted teardrop!)

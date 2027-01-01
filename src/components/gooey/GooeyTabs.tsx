@@ -169,21 +169,21 @@ export function GooeyTabs({
     const trailCenter = s.rx + s.rw * 0.5;
     const dist = Math.abs(leadCenter - trailCenter);
     const avgW = Math.max(24, (s.lw + s.rw) * 0.5);
-    const sep = Math.min(1, dist / Math.max(avgW * 0.85, 28));
+    const sep = Math.min(1, dist / Math.max(avgW * 0.42, 24));
 
     // Slightly tighten height & roundness mid-flight to sculpt the crisp peanut waist
     const h = s.h;
     const y = s.y;
     const movingRight = leadCenter >= trailCenter;
 
-    const leadH = h * (1 - 0.06 * sep);
-    const trailH = h * (1 - 0.14 * sep);
+    const leadH = h * (1 - 0.04 * sep);
+    const trailH = h * (1 - 0.12 * sep);
 
-    // Contract inner edges slightly so the two blobs form distinct rounded lobes connected by a concave neck
-    const leadMinW = Math.min(s.lw, h * 1.18);
-    const trailMinW = Math.min(s.rw, h * 1.04);
-    const leadW = s.lw - (s.lw - leadMinW) * sep * 0.42;
-    const trailW = s.rw - (s.rw - trailMinW) * sep * 0.58;
+    // Contract inner edges toward circular droplets at peak velocity so even wide 2-tab pills pinch into Video 1's peanut shape
+    const leadMinW = Math.min(s.lw, h * 1.12);
+    const trailMinW = Math.min(s.rw, h * 1.0);
+    const leadW = s.lw - (s.lw - leadMinW) * sep * 0.82;
+    const trailW = s.rw - (s.rw - trailMinW) * sep * 0.88;
 
     const leadX = movingRight ? s.lx + (s.lw - leadW) : s.lx;
     const trailX = movingRight ? s.rx : s.rx + (s.rw - trailW);
@@ -212,7 +212,7 @@ export function GooeyTabs({
     const bridgeRight = Math.max(cL, cT);
     const bridgeW = bridgeRight - bridgeLeft;
     if (bridgeW > 2) {
-      const bridgeH = h * (0.48 + 0.24 * (1 - sep));
+      const bridgeH = h * (0.42 + 0.28 * (1 - sep));
       const bridgeY = y + (h - bridgeH) * 0.5;
       bridgeEl.setAttribute('x', String(bridgeLeft));
       bridgeEl.setAttribute('y', String(bridgeY));
@@ -346,6 +346,10 @@ export function GooeyTabs({
     [value, applySvgGeometry, startLoop, stopLoop],
   );
 
+  const measureRef = useRef(measureActive);
+  measureRef.current = measureActive;
+  const lastTrackSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+
   useLayoutEffect(() => {
     measureActive(false);
   }, [measureActive, items.length]);
@@ -353,17 +357,21 @@ export function GooeyTabs({
   useEffect(() => {
     const track = trackRef.current;
     if (!track) return;
+    lastTrackSizeRef.current = { w: track.clientWidth, h: track.clientHeight };
     const ro = new ResizeObserver(() => {
-      measureActive(true);
+      const w = track.clientWidth;
+      const h = track.clientHeight;
+      if (w === lastTrackSizeRef.current.w && h === lastTrackSizeRef.current.h) {
+        return;
+      }
+      lastTrackSizeRef.current = { w, h };
+      measureRef.current(true);
     });
     ro.observe(track);
-    for (const btn of btnRefs.current.values()) {
-      ro.observe(btn);
-    }
     return () => {
       ro.disconnect();
     };
-  }, [measureActive, items.length]);
+  }, [items.length]);
 
   useEffect(() => () => stopLoop(), [stopLoop]);
 

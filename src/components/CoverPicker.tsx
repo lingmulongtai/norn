@@ -268,6 +268,7 @@ export function CoverPicker({ value, credit, onChange, onToast }: CoverPickerPro
             clearAriaLabel={t('common.clear')}
             loading={searching}
             pillHeight={40}
+            maxDropdownHeight={156}
           />
 
           {/* Currently selected stock photo banner (helpful when editing an event) */}
