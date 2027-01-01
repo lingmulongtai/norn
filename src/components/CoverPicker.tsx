@@ -181,7 +181,7 @@ export function CoverPicker({ value, credit, onChange, onToast }: CoverPickerPro
         )}
       </div>
 
-      <p className="text-[11.5px] leading-snug text-[#8a8d87]">
+      <p className="hidden text-[11.5px] leading-snug text-[#8a8d87] sm:block">
         {t('cover.desc')}
       </p>
 

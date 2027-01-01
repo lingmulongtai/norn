@@ -88,19 +88,19 @@ export function ResultsMatrixView({
   return (
     <div className="bezel-frame">
       <div className="bezel-card px-4 pt-4 pb-5 sm:px-6 sm:pt-5 sm:pb-6">
-        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-          <div>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="min-w-0">
             <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-[#17161b] sm:text-[18px]">
               {t('matrix.heading')}
             </h2>
-            <p className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+            <p className="mt-0.5 hidden text-[11.5px] text-[#8a8d87] sm:block">
               {t('matrix.requiredHint')}
             </p>
           </div>
           <GlassButton
             type="button"
             onClick={() => void handleCopyCsv()}
-            className="text-[12px] font-medium"
+            className="shrink-0 text-[12px] font-medium"
           >
             <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>{t('matrix.copyCsv')}</span>

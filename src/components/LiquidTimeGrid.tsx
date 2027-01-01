@@ -395,8 +395,8 @@ export function LiquidTimeGrid({
   const axisWidthClass =
     granularity === 'period' ? 'w-[74px] sm:w-[86px]' : 'w-[48px] sm:w-[56px]';
 
-  // Ensure roomy columns with native horizontal scroll whenever many candidate days exist
-  const minColPx = granularity === 'period' ? 88 : 76;
+  // Fit 4 day columns cleanly on 390px mobile while scrolling smoothly for longer ranges
+  const minColPx = granularity === 'period' ? 76 : 62;
   const gridMinWidthPx = cols * minColPx;
 
   const toggleColumn = useCallback(
@@ -491,16 +491,14 @@ export function LiquidTimeGrid({
           </div>
         </div>
 
-        {/* Mobile touch-mode toggle (Scroll vs Drag-Paint) + bulk select hint in answer mode */}
+        {/* Mobile touch-mode toggle (Scroll vs Drag-Paint) in answer mode */}
         {mode === 'answer' && !readOnly && (
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:hidden">
-            <span className="text-[11px] text-[#8a8d87]">
-              {t('grid.bulkSelectHint')}
-            </span>
+          <div className="mb-3 sm:hidden">
             <GlassSegmented
               aria-label={t('grid.touchModeAria')}
               value={touchMode}
               onValueChange={(v) => setTouchMode(v as 'scroll' | 'paint')}
+              className="w-full"
             >
               <GlassSegmentedItem value="scroll">
                 <Move className="h-3 w-3" strokeWidth={1.85} />
@@ -519,7 +517,7 @@ export function LiquidTimeGrid({
           ref={scrollRef}
           className="max-h-[480px] overflow-auto overscroll-contain rounded-xl sm:max-h-[540px]"
         >
-          <div style={{ minWidth: `${gridMinWidthPx + (granularity === 'period' ? 86 : 56)}px` }}>
+          <div style={{ minWidth: `${gridMinWidthPx + (granularity === 'period' ? 74 : 48)}px` }}>
             {/* Sticky Top Date Header Row */}
             <div className="sticky top-0 z-20 flex items-end bg-[#fefffd] pb-1.5">
               {/* Sticky Top-Left Corner Spacer */}

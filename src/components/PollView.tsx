@@ -872,6 +872,131 @@ export function PollView({
             onScroll={handlePanelScroll}
             className="studio-scroll w-full flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1"
           >
+            {/* Mobile-only Event Identity Header (placed ABOVE tabs & calendar so guests immediately see what poll this is) */}
+            <div className="cover-side-panel mb-3.5 px-4 py-3.5 lg:hidden">
+              <div className="flex items-start justify-between gap-2.5">
+                <h1 className="text-[19px] leading-snug font-semibold tracking-[-0.02em] text-[#17161b]">
+                  {event.title}
+                </h1>
+                {(isOrganizer || event.hasPasscode) && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <GlassButton
+                      type="button"
+                      onClick={onEditEvent}
+                      aria-label={t('poll.editEventAria')}
+                      className="lg-round"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </GlassButton>
+                    <GlassButton
+                      type="button"
+                      onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
+                      aria-label={closed ? t('poll.reopenTitle') : t('poll.closeTitle')}
+                      className="lg-round"
+                    >
+                      {closed ? (
+                        <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      ) : (
+                        <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      )}
+                    </GlassButton>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8a8d87] tabular-nums">
+                <span>{granularityText}</span>
+                {event.deadline && (
+                  <>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#cf3e36]" />
+                      <span>
+                        {t('poll.deadlineLabel', {
+                          deadline: formatDeadlineShortJa(event.deadline, locale),
+                        })}
+                      </span>
+                    </span>
+                  </>
+                )}
+                {event.granularity !== 'date' && (
+                  <>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowTzMenu((v) => !v)}
+                      className="inline-flex cursor-pointer items-center gap-1 text-[#5e605c]"
+                    >
+                      <Globe className="h-3 w-3" strokeWidth={1.75} />
+                      <span>{formatTimeZoneShort(displayTz)}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {showTzMenu && event.granularity !== 'date' && (
+                <div className="mt-2">
+                  <select
+                    value={displayTz}
+                    onChange={(e) => {
+                      setDisplayTz(e.target.value);
+                      setShowTzMenu(false);
+                    }}
+                    aria-label={t('create.timeZoneLabel')}
+                    className="rounded-lg bg-[#f4f5f2] px-2.5 py-1 text-[12px] text-[#17161b] focus:outline-none"
+                  >
+                    {tzOptions.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {formatTimeZoneShort(tz)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {event.description && (
+                <p className="mt-2 text-[13px] leading-relaxed text-[#5e605c]">
+                  {event.description}
+                </p>
+              )}
+
+              {event.decidedSlot && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#ebedea] px-3 py-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-medium text-[#5e605c]">
+                      {t('poll.decidedTitle')}
+                    </div>
+                    <div className="text-[13px] font-semibold text-[#17161b] tabular-nums">
+                      {formatSlotKeyJa(event, event.decidedSlot, locale, displayTz)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <GlassButton
+                      render={
+                        <a
+                          href={buildGoogleCalendarUrl(event, event.decidedSlot)}
+                          target="_blank"
+                          rel="noreferrer"
+                        />
+                      }
+                      className="text-[11.5px] font-medium"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Google</span>
+                    </GlassButton>
+                    <GlassButton
+                      type="button"
+                      onClick={() => downloadIcsFile(event, event.decidedSlot!)}
+                      className="text-[11.5px] font-medium"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>.ics</span>
+                    </GlassButton>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Newly created share banner */}
             {justCreated && (
               <div className="animate-gentle-in mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--hairline-strong)] bg-[var(--card-bg)] px-4 py-2.5 shadow-sm">
@@ -929,20 +1054,21 @@ export function PollView({
                 </div>
               </div>
             )}
-          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 px-1">
+          <div className="mb-3 flex flex-col gap-2 sm:mb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-1">
             <GlassSegmented
               glass
               kind="tabs"
               aria-label={t('poll.modeSwitchAria')}
               value={viewMode}
               onValueChange={(v) => onViewModeChange(v as 'answer' | 'results')}
+              className="w-full sm:w-auto"
             >
               <GlassSegmentedItem value="answer">
                 {editingResponseId ? t('poll.tabEditAnswer') : t('poll.tabAnswer')}
               </GlassSegmentedItem>
               <GlassSegmentedItem value="results">
                 <span>{t('poll.tabResults')}</span>
-                <span className="text-[12px] opacity-55 tabular-nums">
+                <span className="ml-1 text-[12px] opacity-60 tabular-nums">
                   {event.responseCount}
                 </span>
               </GlassSegmentedItem>
@@ -955,6 +1081,7 @@ export function PollView({
                   aria-label={t('poll.brushAria')}
                   value={brush}
                   onValueChange={(v) => setBrush(v as Availability)}
+                  className="w-full sm:w-auto"
                 >
                   <GlassSegmentedItem value="ok">
                     <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
@@ -966,12 +1093,12 @@ export function PollView({
                   </GlassSegmentedItem>
                 </GlassSegmented>
               ) : (
-                <span className="cover-caption-pill text-[12px] text-[#8a8d87]">
+                <span className="cover-caption-pill hidden text-[12px] text-[#8a8d87] sm:inline">
                   {t('poll.okOnlyNotice')}
                 </span>
               )
             ) : !event.resultsRestricted ? (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full items-center justify-between gap-2 sm:w-auto">
                 {resultsDisplay === 'visual' && (
                   <GlassSegmented
                     glass
@@ -981,6 +1108,7 @@ export function PollView({
                       setPinnedMemberId(null);
                       setHeatmapFilter(key as HeatmapFilter);
                     }}
+                    className="flex-1 sm:flex-none"
                   >
                     <GlassSegmentedItem value="all">{t('poll.filterAll')}</GlassSegmentedItem>
                     <GlassSegmentedItem value="majority">
@@ -994,12 +1122,19 @@ export function PollView({
                   aria-label={t('matrix.viewSwitchAria')}
                   value={resultsDisplay}
                   onValueChange={(v) => setResultsDisplay(v as 'visual' | 'matrix')}
+                  className={resultsDisplay === 'matrix' ? 'w-full sm:w-auto' : 'shrink-0'}
                 >
                   <GlassSegmentedItem value="visual">
                     <Grid2x2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    {resultsDisplay === 'matrix' && (
+                      <span className="sm:hidden">{t('poll.viewVisualShort')}</span>
+                    )}
                   </GlassSegmentedItem>
                   <GlassSegmentedItem value="matrix">
                     <Table2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    {resultsDisplay === 'matrix' && (
+                      <span className="sm:hidden">{t('poll.viewMatrixShort')}</span>
+                    )}
                   </GlassSegmentedItem>
                 </GlassSegmented>
               </div>
@@ -1148,75 +1283,100 @@ export function PollView({
             />
           )}
 
-          {/* Quiet caption / live personal busy event readout below card */}
-          <div className="mt-3 px-1">
-            <div className="cover-caption-pill flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87]">
-              {viewMode === 'answer' ? (
-                hoveredBusyEvents && hoveredBusyKey ? (
-                  <span className="inline-flex items-center gap-1.5 text-[#9b4d31]">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
-                    <span>
-                      {t('poll.myBusyPrefix')}
-                      {hoveredBusyEvents
-                        .map((ev) => `${formatExternalEventTime(ev, locale)} ${ev.title}`)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                ) : (
-                  <>
-                    <span>
-                      {closed
-                        ? t('poll.closedNotice')
-                        : event.allowMaybe
-                          ? t('poll.hintWithMaybe')
-                          : t('poll.hintNoMaybe')}
-                    </span>
-                    <div className="flex items-center gap-3">
-                      {importedEvents.length > 0 && (
-                        <span className="inline-flex items-center gap-1 text-[#9b4d31]">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#b85d3b]" />
-                          <span>{t('poll.busyPrivateTag')}</span>
+          {/* Quiet caption / live personal busy event readout below card (trimmed on mobile to remove PC-only Shift hints & duplicate copy) */}
+          {(() => {
+            const hasMobileCaption =
+              viewMode === 'answer'
+                ? Boolean(
+                    (hoveredBusyEvents && hoveredBusyKey) ||
+                      closed ||
+                      importedEvents.length > 0 ||
+                      clearedBackup,
+                  )
+                : resultsDisplay !== 'matrix';
+
+            if (!hasMobileCaption && resultsDisplay === 'matrix') return null;
+
+            const mobileTightRight =
+              viewMode === 'results' && !activeMember && resultsDisplay !== 'matrix';
+
+            return (
+              <div
+                className={`mt-3 px-1 ${hasMobileCaption ? '' : 'hidden sm:block'} ${
+                  mobileTightRight ? 'flex justify-end sm:block' : ''
+                }`}
+              >
+                <div
+                  className={`cover-caption-pill flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87] ${
+                    mobileTightRight ? 'w-fit sm:w-full' : ''
+                  }`}
+                >
+                  {viewMode === 'answer' ? (
+                    hoveredBusyEvents && hoveredBusyKey ? (
+                      <span className="inline-flex items-center gap-1.5 text-[#9b4d31]">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
+                        <span>
+                          {t('poll.myBusyPrefix')}
+                          {hoveredBusyEvents
+                            .map((ev) => `${formatExternalEventTime(ev, locale)} ${ev.title}`)
+                            .join(' · ')}
                         </span>
-                      )}
-                      {clearedBackup && (
-                        <button
-                          type="button"
-                          onClick={handleUndoClear}
-                          className="focus-ring inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[#17161b] transition-colors hover:bg-[#ebedea]"
-                        >
-                          <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                          <span>{t('poll.undoClear')}</span>
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )
-              ) : activeMember ? (
-                <span>{t('poll.showingMember', { name: activeMember.name })}</span>
-              ) : resultsDisplay === 'matrix' ? (
-                <span>{t('matrix.requiredHint')}</span>
-              ) : (
-                <>
-                  <span>{t('poll.heatmapHint')}</span>
-                  <div className="flex items-center gap-1.5">
-                    <span>{t('poll.scaleLow')}</span>
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#e8ebe6]" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#d4d8d2]" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#565860]" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
-                    <span>{t('poll.scaleHigh')}</span>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
+                      </span>
+                    ) : (
+                      <>
+                        <span className={closed ? '' : 'hidden sm:inline'}>
+                          {closed
+                            ? t('poll.closedNotice')
+                            : event.allowMaybe
+                              ? t('poll.hintWithMaybe')
+                              : t('poll.hintNoMaybe')}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {importedEvents.length > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[#9b4d31]">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#b85d3b]" />
+                              <span>{t('poll.busyPrivateTag')}</span>
+                            </span>
+                          )}
+                          {clearedBackup && (
+                            <button
+                              type="button"
+                              onClick={handleUndoClear}
+                              className="focus-ring inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[#17161b] transition-colors hover:bg-[#ebedea]"
+                            >
+                              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                              <span>{t('poll.undoClear')}</span>
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )
+                  ) : activeMember ? (
+                    <span>{t('poll.showingMember', { name: activeMember.name })}</span>
+                  ) : (
+                    <>
+                      <span className="hidden sm:inline">{t('poll.heatmapHint')}</span>
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <span>{t('poll.scaleLow')}</span>
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#e8ebe6]" />
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#d4d8d2]" />
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#565860]" />
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#17161b]" />
+                        <span>{t('poll.scaleHigh')}</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
           </section>
         </div>
 
         {/* Right full-height contextual inspector panel (internally scrollable on desktop) */}
         <aside className="cover-side-panel flex w-full shrink-0 flex-col lg:h-full lg:w-[404px] lg:overflow-hidden">
-          {/* Event meta header */}
-          <div className="shrink-0 border-b border-[var(--hairline)] px-4 pt-4 pb-4 lg:px-[22px] lg:pt-5 lg:pb-4">
+          {/* Event meta header (desktop only — already shown cleanly at top on mobile) */}
+          <div className="hidden shrink-0 border-b border-[var(--hairline)] px-4 pt-4 pb-4 lg:block lg:px-[22px] lg:pt-5 lg:pb-4">
             <div className="flex items-start justify-between gap-2.5">
               <h1 className="text-[20px] leading-snug font-semibold tracking-[-0.02em] text-[#17161b]">
                 {event.title}
@@ -1417,9 +1577,44 @@ export function PollView({
             )}
           </div>
 
+          {/* Inline organizer passcode prompt on mobile when triggered from top hero */}
+          {pendingAction && (
+            <div className="px-4 pt-4 lg:hidden">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void executeOrganizerAction(pendingAction, passcodeInput);
+                }}
+                className="flex items-center gap-2 rounded-2xl border border-[var(--hairline-strong)] bg-[#fefffd] p-2"
+              >
+                <input
+                  type="password"
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder={t('poll.passcodePlaceholder')}
+                  autoFocus
+                  className="min-w-0 flex-1 bg-transparent px-2 text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-full bg-[#17161b] px-3 py-1 text-[12px] font-medium text-[#fefffd]"
+                >
+                  {t('poll.passcodeConfirm')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingAction(null)}
+                  className="px-1.5 text-[12px] text-[#8a8d87] hover:text-[#17161b]"
+                >
+                  {t('poll.passcodeCancel')}
+                </button>
+              </form>
+            </div>
+          )}
+
           <div
             onScroll={handlePanelScroll}
-            className="studio-scroll flex-1 px-4 pb-5 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:pb-5"
+            className="studio-scroll flex-1 px-4 pt-1 pb-5 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:pt-0 lg:pb-5"
           >
           {viewMode === 'answer' ? (
             /* Answer / Edit Form Panel */

@@ -750,48 +750,56 @@ export function CreateEventView({
             onScroll={handlePanelScroll}
             className="studio-scroll w-full flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1"
           >
-          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-1">
-            {pickingDeadline ? (
-              <span className="cover-caption-pill inline-flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
-                <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
-                <span>{t('create.pickingDeadlineHint')}</span>
-              </span>
-            ) : granularity === 'date' ? (
-              <span className="cover-caption-pill text-[13px] font-medium text-[#5e605c]">
-                {t('create.dateModeHint')}
-              </span>
-            ) : (
-              <GlassSegmented
-                glass
-                kind="tabs"
-                aria-label={t('create.stepAria')}
-                value={leftTab}
-                onValueChange={(v) => setLeftTab(v as 'dates' | 'preview')}
-              >
-                <GlassSegmentedItem value="dates">{t('create.stepDates')}</GlassSegmentedItem>
-                <GlassSegmentedItem value="preview">{t('create.stepPreview')}</GlassSegmentedItem>
-              </GlassSegmented>
-            )}
+            {/* Compact mobile title so user immediately knows screen purpose without redundant blurb */}
+            <div className="mb-3 flex items-center justify-between gap-2 px-1 lg:hidden">
+              <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[#17161b]">
+                {isEditMode ? t('create.headingEdit') : t('create.headingCreate')}
+              </h1>
+            </div>
 
-            {leftTab === 'dates' && !pickingDeadline && (
-              <GlassGroup spacing={6} className="inline-flex items-center gap-2">
-                <GlassButton
-                  type="button"
-                  onClick={() => applyPreset(getMonthWeekends(month))}
-                  className="text-[12px] font-medium"
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:mb-3.5 sm:px-1">
+              {pickingDeadline ? (
+                <span className="cover-caption-pill inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#5e605c]">
+                  <span className="h-2 w-2 rounded-full bg-[#cf3e36]" />
+                  <span>{t('create.pickingDeadlineHint')}</span>
+                </span>
+              ) : granularity === 'date' ? (
+                <span className="cover-caption-pill hidden text-[13px] font-medium text-[#5e605c] sm:inline">
+                  {t('create.dateModeHint')}
+                </span>
+              ) : (
+                <GlassSegmented
+                  glass
+                  kind="tabs"
+                  aria-label={t('create.stepAria')}
+                  value={leftTab}
+                  onValueChange={(v) => setLeftTab(v as 'dates' | 'preview')}
+                  className="w-full sm:w-auto"
                 >
-                  {t('create.presetWeekends')}
-                </GlassButton>
-                <GlassButton
-                  type="button"
-                  onClick={() => applyPreset(getMonthDates(month))}
-                  className="text-[12px] font-medium"
-                >
-                  {t('create.presetAllMonth')}
-                </GlassButton>
-              </GlassGroup>
-            )}
-          </div>
+                  <GlassSegmentedItem value="dates">{t('create.stepDates')}</GlassSegmentedItem>
+                  <GlassSegmentedItem value="preview">{t('create.stepPreview')}</GlassSegmentedItem>
+                </GlassSegmented>
+              )}
+
+              {leftTab === 'dates' && !pickingDeadline && (
+                <GlassGroup spacing={6} className="inline-flex items-center gap-2">
+                  <GlassButton
+                    type="button"
+                    onClick={() => applyPreset(getMonthWeekends(month))}
+                    className="text-[12px] font-medium"
+                  >
+                    {t('create.presetWeekends')}
+                  </GlassButton>
+                  <GlassButton
+                    type="button"
+                    onClick={() => applyPreset(getMonthDates(month))}
+                    className="text-[12px] font-medium"
+                  >
+                    {t('create.presetAllMonth')}
+                  </GlassButton>
+                </GlassGroup>
+              )}
+            </div>
 
           {leftTab === 'dates' || granularity === 'date' || pickingDeadline ? (
             <LiquidCalendar
@@ -857,8 +865,14 @@ export function CreateEventView({
           )}
 
           {/* Selected candidate date chips + organizer calendar hover readout */}
-          <div className="mt-3.5 px-1">
-            <div className="cover-caption-pill flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87]">
+          <div className="mt-3 px-1">
+            <div
+              className={`cover-caption-pill flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#8a8d87] ${
+                hoveredBusyEvents || pickingDeadline || (selectedDates.length > 0 && (granularity === 'time' || granularity === 'period'))
+                  ? ''
+                  : 'hidden sm:flex'
+              }`}
+            >
               {hoveredBusyEvents && hoveredBusyKey ? (
                 <span className="inline-flex items-center gap-1.5 text-[#9b4d31]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b85d3b]" />
@@ -936,7 +950,7 @@ export function CreateEventView({
 
         {/* Right: Full-height Inspector Panel (internally scrollable on desktop so calendar stays fixed) */}
         <aside className="cover-side-panel flex w-full shrink-0 flex-col lg:h-full lg:w-[420px] lg:overflow-hidden">
-          <div className="shrink-0 border-b border-[var(--hairline)] px-4 pt-4 pb-3.5 lg:px-[22px] lg:pt-5 lg:pb-4">
+          <div className="hidden shrink-0 border-b border-[var(--hairline)] px-4 pt-4 pb-3.5 lg:block lg:px-[22px] lg:pt-5 lg:pb-4">
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#17161b]">
               {isEditMode ? t('create.headingEdit') : t('create.headingCreate')}
             </h1>
