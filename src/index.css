@@ -25,6 +25,11 @@
   --busy-accent: #b85d3b;
   --busy-text: #853f25;
   --busy-sub: #a86a52;
+  --danger-ink: #b8322a;
+  --danger-surface: rgba(207, 62, 54, 0.11);
+  --danger-surface-hover: rgba(207, 62, 54, 0.18);
+  --danger-border: rgba(207, 62, 54, 0.25);
+  --danger-card: rgba(207, 62, 54, 0.035);
   --lg-focus-ring: 2px solid #17161b;
   --lg-switch-on: #17161b;
   --goo-track: #e9ebe7;
@@ -64,6 +69,11 @@
   --busy-accent: #f09574;
   --busy-text: #f7c7b5;
   --busy-sub: #d79c86;
+  --danger-ink: #ff948d;
+  --danger-surface: rgba(255, 114, 106, 0.18);
+  --danger-surface-hover: rgba(255, 114, 106, 0.26);
+  --danger-border: rgba(255, 134, 126, 0.34);
+  --danger-card: rgba(255, 114, 106, 0.07);
   --lg-focus-ring: 2px solid #f4f6f3;
   --lg-switch-on: #f4f6f3;
   --goo-track: #232630;

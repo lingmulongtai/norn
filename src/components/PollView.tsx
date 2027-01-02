@@ -1330,7 +1330,7 @@ export function PollView({
                         <span
                           className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${
                             deadlineCountdown.urgent
-                              ? 'bg-[#cf3e36]/12 text-[#b8322a]'
+                              ? 'bg-[var(--danger-surface)] text-[var(--danger-ink)]'
                               : 'bg-[#ebedea] text-[#5e605c]'
                           }`}
                         >
@@ -2937,7 +2937,7 @@ export function PollView({
                               </span>
                             )}
                             {w.overLimit && w.maxShifts && (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-[#cf3e36]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#b8322a]">
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--danger-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--danger-ink)]">
                                 <AlertTriangle className="h-2.5 w-2.5" strokeWidth={2.2} />
                                 <span>{t('shift.staffOverLimit', { max: w.maxShifts })}</span>
                               </span>

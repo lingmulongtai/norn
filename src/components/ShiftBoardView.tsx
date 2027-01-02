@@ -132,7 +132,7 @@ export function ShiftBoardView({
           isAssigned
             ? 'bg-[#17161b] text-[#fefffd]'
             : atLimit
-              ? 'bg-[#cf3e36]/10 text-[#b8322a] ring-1 ring-[#cf3e36]/25 hover:bg-[#cf3e36]/18'
+              ? 'bg-[var(--danger-surface)] text-[var(--danger-ink)] ring-1 ring-[var(--danger-border)] hover:bg-[var(--danger-surface-hover)]'
               : mark === 'maybe'
                 ? 'bg-[#ebedea] text-[#5e605c] hover:text-[#17161b]'
                 : 'bg-[#fefffd] text-[#17161b] ring-1 ring-[var(--hairline-strong)] hover:bg-[#ebedea]'
@@ -155,7 +155,7 @@ export function ShiftBoardView({
               isAssigned
                 ? 'text-[var(--ink-inverse)] opacity-70'
                 : atLimit
-                  ? 'text-[#b8322a]'
+                  ? 'text-[var(--danger-ink)]'
                   : 'text-[#8a8d87]'
             }`}
           >
@@ -190,7 +190,7 @@ export function ShiftBoardView({
                     <span>{t('shift.allFilledBadge')}</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#cf3e36]/12 px-2.5 py-0.5 text-[11.5px] font-medium text-[#b8322a] tabular-nums">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--danger-surface)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--danger-ink)] tabular-nums">
                     <AlertTriangle className="h-3 w-3" strokeWidth={2} />
                     <span>
                       {t('shift.shortageSummary', {
@@ -338,7 +338,7 @@ export function ShiftBoardView({
                   className={`rounded-2xl border p-3.5 transition-colors ${
                     slot.isFilled
                       ? 'border-[var(--hairline)] bg-[var(--surface-subtle)]'
-                      : 'border-[#cf3e36]/25 bg-[#cf3e36]/[0.03]'
+                      : 'border-[var(--danger-border)] bg-[var(--danger-card)]'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -350,7 +350,7 @@ export function ShiftBoardView({
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
                           slot.isFilled
                             ? 'bg-[#17161b] text-[#fefffd]'
-                            : 'bg-[#cf3e36]/12 text-[#b8322a]'
+                            : 'bg-[var(--danger-surface)] text-[var(--danger-ink)]'
                         }`}
                       >
                         <span>
