@@ -1,13 +1,17 @@
 import {
+  Bell,
   Calendar as CalendarIcon,
   ChevronDown,
   Eye,
   EyeOff,
+  FileText,
   Globe,
   Lock,
+  MapPin,
   Minus,
   Plus,
   SlidersHorizontal,
+  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -27,12 +31,14 @@ import {
   getBrowserTimeZone,
   getMonthDates,
   getMonthWeekends,
+  isWeekdayKey,
   minutesToHHMM,
   parseIsoDate,
   toIsoDate,
 } from '../lib/dates';
 import { getDefaultPeriods, getPhotoPeriods, useI18n } from '../lib/i18n';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
+import { parseTextToCustomSlots } from '../lib/textSlotParser';
 import type {
   Availability,
   CoverCredit,
@@ -41,6 +47,7 @@ import type {
   PollEvent,
   ResultsVisibility,
   ScheduleGranularity,
+  ScheduleKind,
   TimeConfig,
 } from '../types';
 import { CalendarImportPanel } from './CalendarImportPanel';
@@ -57,6 +64,7 @@ import {
 } from './gooey';
 import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
+import { WeekdayPollGrid } from './WeekdayPollGrid';
 
 interface CreateEventViewProps {
   headerSlot?: React.ReactNode;
@@ -117,6 +125,21 @@ function makeCustomSlotId(): string {
   return `c-${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
+function parseExpectedMembersText(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[\n,、]+/)) {
+    const clean = part.trim().slice(0, 32);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
 export function CreateEventView({
   headerSlot,
   editingEvent = null,
@@ -160,6 +183,9 @@ export function CreateEventView({
   const [granularity, setGranularity] = useState<ScheduleGranularity>(
     () => seed?.granularity ?? 'date',
   );
+  const [scheduleKind, setScheduleKind] = useState<ScheduleKind>(
+    () => seed?.scheduleKind ?? 'dates',
+  );
   const [candidateMarks, setCandidateMarks] = useState<Record<string, Availability>>(() =>
     seed ? marksFromDates(seed.candidateDates) : {},
   );
@@ -168,6 +194,8 @@ export function CreateEventView({
   );
   const [defaultCustomStart, setDefaultCustomStart] = useState('19:00');
   const [defaultCustomEnd, setDefaultCustomEnd] = useState('21:00');
+  const [bulkTextOpen, setBulkTextOpen] = useState(false);
+  const [bulkTextInput, setBulkTextInput] = useState('');
 
   // Preview tab when time/period/custom granularity is selected
   const [leftTab, setLeftTab] = useState<'dates' | 'preview'>('dates');
@@ -180,7 +208,7 @@ export function CreateEventView({
   const [endMinute, setEndMinute] = useState<number>(
     () => seed?.timeConfig.endMinute ?? 21 * 60,
   );
-  const [stepMinutes, setStepMinutes] = useState<30 | 60 | 120>(
+  const [stepMinutes, setStepMinutes] = useState<15 | 30 | 60 | 120>(
     () => seed?.timeConfig.stepMinutes ?? 60,
   );
   const [periods, setPeriods] = useState<PeriodOption[]>(() =>
@@ -222,17 +250,43 @@ export function CreateEventView({
     Boolean(
       editingEvent?.deadline ||
         editingEvent?.coverImage ||
+        editingEvent?.location ||
+        editingEvent?.expectedMembers?.length ||
+        editingEvent?.allowPreferred ||
+        editingEvent?.singleChoice ||
+        editingEvent?.maxVotesPerSlot ||
+        editingEvent?.hasWebhook ||
         (editingEvent?.resultsVisibility && editingEvent.resultsVisibility !== 'public'),
     ),
   );
   const [advancedSettledOpen, setAdvancedSettledOpen] = useState(() => advancedOpen);
   const [allowMaybe, setAllowMaybe] = useState(() => seed?.allowMaybe ?? true);
+  const [allowPreferred, setAllowPreferred] = useState(() => Boolean(seed?.allowPreferred));
+  const [location, setLocation] = useState(() => seed?.location ?? '');
+  const [expectedMembersText, setExpectedMembersText] = useState(() =>
+    (seed?.expectedMembers ?? []).join('\n'),
+  );
+  const [singleChoice, setSingleChoice] = useState(() => Boolean(seed?.singleChoice));
+  const [maxVotesPerSlot, setMaxVotesPerSlot] = useState<number | null>(
+    () => seed?.maxVotesPerSlot ?? null,
+  );
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [webhookCleared, setWebhookCleared] = useState(false);
   const [deadlineDate, setDeadlineDate] = useState(() => initialDeadline.date);
   const [deadlineTime, setDeadlineTime] = useState(() => initialDeadline.time);
   const [pickingDeadline, setPickingDeadline] = useState(false);
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const expectedMembers = useMemo(
+    () => parseExpectedMembersText(expectedMembersText),
+    [expectedMembersText],
+  );
+  const bulkParsedSlots = useMemo(
+    () => (bulkTextInput.trim() ? parseTextToCustomSlots(bulkTextInput) : []),
+    [bulkTextInput],
+  );
 
   const deadlineValue = deadlineDate ? `${deadlineDate}T${deadlineTime}` : '';
 
@@ -269,6 +323,12 @@ export function CreateEventView({
     const parts: string[] = [
       allowMaybe ? t('create.summaryMaybeOn') : t('create.summaryMaybeOff'),
     ];
+    if (allowPreferred) parts.push('◎');
+    if (location.trim()) parts.push(location.trim().slice(0, 14));
+    if (expectedMembers.length > 0) parts.push(`${expectedMembers.length}名`);
+    if (singleChoice) parts.push('1枠');
+    if (maxVotesPerSlot) parts.push(`定員${maxVotesPerSlot}`);
+    if (webhookUrl.trim() || (editingEvent?.hasWebhook && !webhookCleared)) parts.push('Webhook');
     if (resultsVisibility === 'organizer_only') parts.push(t('create.summaryPrivate'));
     else if (resultsVisibility === 'anonymous') parts.push(t('create.summaryAnon'));
     if (coverImage) parts.push(t('create.summaryCover'));
@@ -281,7 +341,24 @@ export function CreateEventView({
     }
     if (!isEditMode && passcode.trim()) parts.push(t('create.summaryPasscode'));
     return parts.join(' · ');
-  }, [allowMaybe, resultsVisibility, coverImage, deadlineValue, passcode, isEditMode, locale, t]);
+  }, [
+    allowMaybe,
+    allowPreferred,
+    location,
+    expectedMembers.length,
+    singleChoice,
+    maxVotesPerSlot,
+    webhookUrl,
+    editingEvent?.hasWebhook,
+    webhookCleared,
+    resultsVisibility,
+    coverImage,
+    deadlineValue,
+    passcode,
+    isEditMode,
+    locale,
+    t,
+  ]);
 
   // Re-sync if editingEvent or copy template changes
   useEffect(() => {
@@ -301,6 +378,7 @@ export function CreateEventView({
     setTitle(nextTitle);
     setDescription(nextSeed.description);
     setGranularity(nextSeed.granularity);
+    setScheduleKind(nextSeed.scheduleKind ?? 'dates');
     setCandidateMarks(marksFromDates(nextSeed.candidateDates));
     setCustomSlots(nextCustom.map((s) => ({ ...s })));
     setStartMinute(nextSeed.timeConfig.startMinute);
@@ -309,6 +387,13 @@ export function CreateEventView({
     setPeriods(nextPeriods.map((p) => ({ ...p })));
     setTimeZone(nextSeed.timeZone || getBrowserTimeZone());
     setAllowMaybe(nextSeed.allowMaybe);
+    setAllowPreferred(Boolean(nextSeed.allowPreferred));
+    setLocation(nextSeed.location ?? '');
+    setExpectedMembersText((nextSeed.expectedMembers ?? []).join('\n'));
+    setSingleChoice(Boolean(nextSeed.singleChoice));
+    setMaxVotesPerSlot(nextSeed.maxVotesPerSlot ?? null);
+    setWebhookUrl('');
+    setWebhookCleared(false);
     setCoverImage(nextSeed.coverImage ?? null);
     setCoverCredit(nextSeed.coverCredit ?? null);
     setShowResultsToParticipants((nextSeed.resultsVisibility ?? 'public') !== 'organizer_only');
@@ -399,6 +484,7 @@ export function CreateEventView({
       title: initialSeedTitle,
       description: src?.description ?? '',
       granularity: src?.granularity ?? 'date',
+      scheduleKind: src?.scheduleKind ?? 'dates',
       dates: src ? [...src.candidateDates].sort() : [],
       startMinute: src?.timeConfig.startMinute ?? 10 * 60,
       endMinute: src?.timeConfig.endMinute ?? 21 * 60,
@@ -407,6 +493,13 @@ export function CreateEventView({
       customSlots: initialSeedCustomSlots,
       timeZone: src?.timeZone || getBrowserTimeZone(),
       allowMaybe: src?.allowMaybe ?? true,
+      allowPreferred: Boolean(src?.allowPreferred),
+      location: src?.location ?? '',
+      expectedMembers: src?.expectedMembers ?? [],
+      singleChoice: Boolean(src?.singleChoice),
+      maxVotesPerSlot: src?.maxVotesPerSlot ?? null,
+      webhookUrl: '',
+      webhookCleared: false,
       deadline: dl.date ? `${dl.date}T${dl.time}` : '',
       resultsVisibility: src?.resultsVisibility ?? 'public',
       allowMultipleResponses: src?.allowMultipleResponses ?? true,
@@ -422,6 +515,7 @@ export function CreateEventView({
         title,
         description,
         granularity,
+        scheduleKind,
         dates: selectedDates,
         startMinute,
         endMinute,
@@ -430,6 +524,13 @@ export function CreateEventView({
         customSlots,
         timeZone,
         allowMaybe,
+        allowPreferred,
+        location,
+        expectedMembers,
+        singleChoice,
+        maxVotesPerSlot,
+        webhookUrl,
+        webhookCleared,
         deadline: deadlineValue,
         resultsVisibility,
         allowMultipleResponses,
@@ -441,6 +542,7 @@ export function CreateEventView({
       title,
       description,
       granularity,
+      scheduleKind,
       selectedDates,
       startMinute,
       endMinute,
@@ -449,6 +551,13 @@ export function CreateEventView({
       customSlots,
       timeZone,
       allowMaybe,
+      allowPreferred,
+      location,
+      expectedMembers,
+      singleChoice,
+      maxVotesPerSlot,
+      webhookUrl,
+      webhookCleared,
       deadlineValue,
       resultsVisibility,
       allowMultipleResponses,
@@ -477,7 +586,7 @@ export function CreateEventView({
       { label: t('create.deadlinePreset3d'), iso: addDaysFromToday(3) },
       { label: t('create.deadlinePreset7d'), iso: addDaysFromToday(7) },
     ];
-    if (selectedDates.length > 0) {
+    if (selectedDates.length > 0 && !isWeekdayKey(selectedDates[0])) {
       const dayBefore = shiftIsoDate(selectedDates[0], -1);
       if (dayBefore >= todayIso && !list.some((p) => p.iso === dayBefore)) {
         list.push({ label: t('create.deadlinePresetBefore'), iso: dayBefore });
@@ -658,18 +767,66 @@ export function CreateEventView({
     setGranularity(nextG);
     setPreviewMarks({});
     if (nextG === 'date') setLeftTab('dates');
-    if (nextG === 'custom' && customSlots.length === 0 && Object.keys(candidateMarks).length > 0) {
-      setCustomSlots(
-        Object.keys(candidateMarks)
-          .sort()
-          .map((d) => ({
-            id: makeCustomSlotId(),
-            date: d,
-            start: defaultCustomStart,
-            end: defaultCustomEnd,
-          })),
-      );
+    if (nextG === 'custom') {
+      if (scheduleKind === 'weekdays') {
+        setScheduleKind('dates');
+        setCandidateMarks({});
+      } else if (customSlots.length === 0 && Object.keys(candidateMarks).length > 0) {
+        setCustomSlots(
+          Object.keys(candidateMarks)
+            .filter((d) => !isWeekdayKey(d))
+            .sort()
+            .map((d) => ({
+              id: makeCustomSlotId(),
+              date: d,
+              start: defaultCustomStart,
+              end: defaultCustomEnd,
+            })),
+        );
+      }
     }
+  };
+
+  const handleScheduleKindChange = (nextKind: ScheduleKind) => {
+    if (granularityLocked || nextKind === scheduleKind) return;
+    setScheduleKind(nextKind);
+    setPreviewMarks({});
+    if (nextKind === 'weekdays') {
+      const existingDow = Object.keys(candidateMarks).filter(isWeekdayKey);
+      setCandidateMarks(
+        marksFromDates(
+          existingDow.length > 0
+            ? existingDow
+            : ['dow:1', 'dow:2', 'dow:3', 'dow:4', 'dow:5'],
+        ),
+      );
+    } else {
+      const existingIso = Object.keys(candidateMarks).filter((k) => !isWeekdayKey(k));
+      setCandidateMarks(marksFromDates(existingIso));
+    }
+  };
+
+  const applyBulkParsedSlots = () => {
+    if (bulkParsedSlots.length === 0) return;
+    const merged = [...customSlots];
+    for (const item of bulkParsedSlots) {
+      if (merged.length >= 40) break;
+      merged.push(item);
+    }
+    merged.sort((a, b) =>
+      a.date !== b.date
+        ? a.date.localeCompare(b.date)
+        : (a.start ?? '').localeCompare(b.start ?? ''),
+    );
+    setCustomSlots(merged);
+    const nextMarks: Record<string, Availability> = {};
+    for (const s of merged) nextMarks[s.date] = 'ok';
+    setCandidateMarks(nextMarks);
+    if (merged[0]?.date && !isWeekdayKey(merged[0].date)) {
+      setMonth(merged[0].date.slice(0, 7));
+    }
+    setBulkTextInput('');
+    setBulkTextOpen(false);
   };
 
   const handleAutoPickFreeDays = () => {
@@ -700,8 +857,11 @@ export function CreateEventView({
 
   const canSubmit =
     Boolean(title.trim()) &&
-    (granularity === 'date' ||
-      (granularity === 'custom' ? customSlots.length > 0 : selectedDates.length > 0));
+    (granularity === 'date'
+      ? scheduleKind === 'dates' || selectedDates.length > 0
+      : granularity === 'custom'
+        ? customSlots.length > 0
+        : selectedDates.length > 0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -714,11 +874,25 @@ export function CreateEventView({
       setLeftTab('dates');
       return;
     }
-    if (granularity !== 'date' && granularity !== 'custom' && selectedDates.length === 0) {
+    if (
+      (granularity !== 'date' || scheduleKind === 'weekdays') &&
+      granularity !== 'custom' &&
+      selectedDates.length === 0
+    ) {
       onToast(t('create.toastNeedDates'));
       setLeftTab('dates');
       return;
     }
+    const resolvedDefaultMonth =
+      scheduleKind === 'dates' && selectedDates[0] && !isWeekdayKey(selectedDates[0])
+        ? selectedDates[0].slice(0, 7)
+        : month;
+    const resolvedWebhook = webhookCleared
+      ? null
+      : webhookUrl.trim()
+        ? webhookUrl.trim()
+        : undefined;
+
     setSubmitting(true);
     try {
       if (editingEvent) {
@@ -726,11 +900,18 @@ export function CreateEventView({
           title: title.trim(),
           description: description.trim(),
           granularity: granularityLocked ? undefined : granularity,
+          scheduleKind: granularityLocked ? undefined : scheduleKind,
           timeConfig,
           candidateDates: selectedDates,
-          defaultMonth: selectedDates[0]?.slice(0, 7) ?? month,
+          defaultMonth: resolvedDefaultMonth,
           timeZone,
           allowMaybe,
+          allowPreferred,
+          location: location.trim(),
+          expectedMembers,
+          maxVotesPerSlot,
+          singleChoice,
+          webhookUrl: resolvedWebhook,
           deadline: deadlineValue || null,
           resultsVisibility,
           allowMultipleResponses,
@@ -746,11 +927,18 @@ export function CreateEventView({
           title: title.trim(),
           description: description.trim(),
           granularity,
+          scheduleKind: granularity === 'custom' ? 'dates' : scheduleKind,
           timeConfig,
           candidateDates: selectedDates,
-          defaultMonth: selectedDates[0]?.slice(0, 7) ?? month,
+          defaultMonth: resolvedDefaultMonth,
           timeZone,
           allowMaybe,
+          allowPreferred,
+          location: location.trim(),
+          expectedMembers,
+          maxVotesPerSlot,
+          singleChoice,
+          webhookUrl: webhookUrl.trim() || null,
           deadline: deadlineValue || null,
           resultsVisibility,
           allowMultipleResponses,
@@ -800,7 +988,9 @@ export function CreateEventView({
                 </span>
               ) : granularity === 'date' ? (
                 <span className="cover-caption-pill hidden text-[13px] font-medium text-[#5e605c] sm:inline">
-                  {t('create.dateModeHint')}
+                  {scheduleKind === 'weekdays'
+                    ? t('create.weekdaysHint')
+                    : t('create.dateModeHint')}
                 </span>
               ) : (
                 <GooeyTabs
@@ -817,7 +1007,7 @@ export function CreateEventView({
                 </GooeyTabs>
               )}
 
-              {leftTab === 'dates' && !pickingDeadline && (
+              {leftTab === 'dates' && !pickingDeadline && scheduleKind === 'dates' && (
                 <div className="ml-auto inline-flex items-center gap-2">
                   <div className="hidden items-center gap-1.5 sm:inline-flex">
                     <InkButton
@@ -848,7 +1038,8 @@ export function CreateEventView({
               )}
             </div>
 
-          {leftTab === 'dates' || granularity === 'date' || pickingDeadline ? (
+          {(leftTab === 'dates' || granularity === 'date' || pickingDeadline) &&
+          !(scheduleKind === 'weekdays' && !pickingDeadline) ? (
             <LiquidCalendar
               mode="create"
               month={month}
@@ -879,6 +1070,20 @@ export function CreateEventView({
                 setCustomSlots([]);
               }}
             />
+          ) : (leftTab === 'dates' || granularity === 'date') && scheduleKind === 'weekdays' ? (
+            <WeekdayPollGrid
+              mode="create"
+              marks={candidateMarks}
+              onChangeMarks={setCandidateMarks}
+              statusText={
+                selectedDates.length === 0
+                  ? t('create.statusUnselected')
+                  : t('create.statusSelectedDays', { count: selectedDates.length })
+              }
+              actionLabel={t('common.clear')}
+              actionDisabled={selectedDates.length === 0}
+              onAction={() => setCandidateMarks({})}
+            />
           ) : granularity === 'custom' ? (
             <CustomSlotsGrid
               mode="answer"
@@ -893,7 +1098,7 @@ export function CreateEventView({
               onAction={() => setPreviewMarks({})}
               eventTimeZone={timeZone}
             />
-          ) : (
+          ) : granularity === 'period' || granularity === 'time' ? (
             <LiquidTimeGrid
               mode="answer"
               granularity={granularity}
@@ -909,7 +1114,7 @@ export function CreateEventView({
               onAction={() => setPreviewMarks({})}
               eventTimeZone={timeZone}
             />
-          )}
+          ) : null}
 
           {/* Selected candidate date chips + organizer calendar hover readout */}
           <div className="mt-3 px-1">
@@ -1079,6 +1284,22 @@ export function CreateEventView({
               </div>
             </div>
 
+            {/* Specific Dates vs Recurring Days of Week */}
+            {granularity !== 'custom' && (
+              <div className={granularityLocked ? 'pointer-events-none opacity-55' : ''}>
+                <GooeyTabs
+                  size="sm"
+                  aria-label={t('create.scheduleKindAria')}
+                  value={scheduleKind}
+                  onValueChange={(v) => handleScheduleKindChange(v as ScheduleKind)}
+                  className="w-full"
+                >
+                  <GooeyTabItem value="dates">{t('create.scheduleDates')}</GooeyTabItem>
+                  <GooeyTabItem value="weekdays">{t('create.scheduleWeekdays')}</GooeyTabItem>
+                </GooeyTabs>
+              </div>
+            )}
+
             {/* Time-slot settings */}
             {granularity === 'time' && (
               <div className="apple-group-card divide-y divide-black/[0.06]">
@@ -1120,8 +1341,9 @@ export function CreateEventView({
                     size="sm"
                     aria-label={t('create.stepLabel')}
                     value={String(stepMinutes)}
-                    onValueChange={(v) => setStepMinutes(Number(v) as 30 | 60 | 120)}
+                    onValueChange={(v) => setStepMinutes(Number(v) as 15 | 30 | 60 | 120)}
                   >
+                    <GooeyTabItem value="15">{t('create.step15')}</GooeyTabItem>
                     <GooeyTabItem value="30">{t('create.step30')}</GooeyTabItem>
                     <GooeyTabItem value="60">{t('create.step60')}</GooeyTabItem>
                     <GooeyTabItem value="120">{t('create.step120')}</GooeyTabItem>
@@ -1226,7 +1448,7 @@ export function CreateEventView({
                   <span className="text-[12px] font-medium text-[#5e605c]">
                     {t('custom.defaultTimeLabel')}
                   </span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1.5">
                     <GlassTimePicker
                       compact
                       align="end"
@@ -1244,8 +1466,49 @@ export function CreateEventView({
                       options={HALF_HOUR_STRINGS.slice(1)}
                       onChange={setDefaultCustomEnd}
                     />
+                    <InkButton
+                      variant={bulkTextOpen ? 'primary' : 'secondary'}
+                      size="xs"
+                      onClick={() => setBulkTextOpen((v) => !v)}
+                    >
+                      <FileText className="h-3 w-3" strokeWidth={1.85} />
+                      <span>{t('create.bulkTextBtn')}</span>
+                    </InkButton>
                   </div>
                 </div>
+
+                {bulkTextOpen && (
+                  <div className="border-b border-black/[0.06] bg-[#f7f8f5] px-3.5 py-3">
+                    <textarea
+                      rows={3}
+                      value={bulkTextInput}
+                      onChange={(e) => setBulkTextInput(e.target.value)}
+                      placeholder={t('create.bulkTextPlaceholder')}
+                      className="apple-input w-full resize-none px-3 py-2 text-[12.5px] leading-relaxed text-[#17161b] placeholder:text-[#8a8d87]"
+                    />
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#5e605c] tabular-nums">
+                        {bulkParsedSlots.length > 0
+                          ? `${bulkParsedSlots
+                              .slice(0, 2)
+                              .map(
+                                (s) =>
+                                  `${formatDateShortJa(s.date, locale)}${s.start ? ` ${s.start}` : ''}`,
+                              )
+                              .join(' / ')}${bulkParsedSlots.length > 2 ? ` …` : ''}`
+                          : t('create.bulkTextEmpty')}
+                      </span>
+                      <InkButton
+                        variant="primary"
+                        size="xs"
+                        disabled={bulkParsedSlots.length === 0}
+                        onClick={applyBulkParsedSlots}
+                      >
+                        {t('create.bulkTextApply', { count: bulkParsedSlots.length })}
+                      </InkButton>
+                    </div>
+                  </div>
+                )}
 
                 {customSlots.length === 0 ? (
                   <p className="px-4 py-4 text-[12px] leading-relaxed text-[#8a8d87]">
@@ -1463,6 +1726,163 @@ export function CreateEventView({
                         checked={allowMaybe}
                         onCheckedChange={setAllowMaybe}
                         aria-label={t('create.allowMaybeAria')}
+                      />
+                    </div>
+
+                    {/* Allow ◎ Preferred top-choice voting */}
+                    <div className="flex items-center justify-between gap-3 px-4 py-3">
+                      <div>
+                        <div className="text-[13.5px] font-medium text-[#17161b]">
+                          {t('create.allowPreferredTitle')}
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                          {t('create.allowPreferredDesc')}
+                        </div>
+                      </div>
+                      <GooeySwitch
+                        checked={allowPreferred}
+                        onCheckedChange={setAllowPreferred}
+                        aria-label={t('create.allowPreferredTitle')}
+                      />
+                    </div>
+
+                    {/* Location / Meeting URL */}
+                    <div className="px-4 py-3">
+                      <label htmlFor="new-location" className="block">
+                        <div className="flex items-center gap-1.5">
+                          <MapPin className="h-3.5 w-3.5 text-[#8a8d87]" strokeWidth={1.75} />
+                          <span className="text-[13.5px] font-medium text-[#17161b]">
+                            {t('create.locationLabel')}
+                          </span>
+                        </div>
+                      </label>
+                      <input
+                        id="new-location"
+                        type="text"
+                        maxLength={200}
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder={t('create.locationPlaceholder')}
+                        className="mt-2 w-full rounded-[12px] bg-[#f4f5f2] px-3 py-2 text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Expected Members Roster */}
+                    <div className="px-4 py-3">
+                      <label htmlFor="new-members" className="block">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Users className="h-3.5 w-3.5 text-[#8a8d87]" strokeWidth={1.75} />
+                            <span className="text-[13.5px] font-medium text-[#17161b]">
+                              {t('create.expectedMembersTitle')}
+                            </span>
+                          </div>
+                          {expectedMembers.length > 0 && (
+                            <span className="rounded-full bg-[#ebedea] px-2 py-0.5 text-[11px] font-medium text-[#5e605c] tabular-nums">
+                              {expectedMembers.length}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                          {t('create.expectedMembersDesc')}
+                        </div>
+                      </label>
+                      <textarea
+                        id="new-members"
+                        rows={2}
+                        value={expectedMembersText}
+                        onChange={(e) => setExpectedMembersText(e.target.value)}
+                        placeholder={t('create.expectedMembersPlaceholder')}
+                        className="mt-2 w-full resize-none rounded-[12px] bg-[#f4f5f2] px-3 py-2 text-[13px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Per-slot Capacity Cap & Single-choice Booking Mode */}
+                    <div className="px-4 py-3">
+                      <div className="text-[13.5px] font-medium text-[#17161b]">
+                        {t('create.capacityTitle')}
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                        {t('create.capacityDesc')}
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl bg-[#f4f5f2] px-3 py-2">
+                        <span className="text-[12.5px] font-medium text-[#17161b]">
+                          {t('create.singleChoiceLabel')}
+                        </span>
+                        <GooeySwitch
+                          checked={singleChoice}
+                          onCheckedChange={setSingleChoice}
+                          aria-label={t('create.singleChoiceLabel')}
+                        />
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#f4f5f2] px-3 py-2">
+                        <span className="text-[12.5px] font-medium text-[#17161b]">
+                          {t('create.maxVotesLabel')}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[null, 1, 2, 3, 5].map((cap) => {
+                            const active = maxVotesPerSlot === cap;
+                            return (
+                              <button
+                                key={String(cap)}
+                                type="button"
+                                onClick={() => setMaxVotesPerSlot(cap)}
+                                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium tabular-nums transition-colors ${
+                                  active
+                                    ? 'bg-[#17161b] text-[#fefffd]'
+                                    : 'bg-[#fefffd] text-[#5e605c] hover:text-[#17161b]'
+                                }`}
+                              >
+                                {cap === null ? t('create.maxVotesUnlimited') : `${cap}`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Discord / Slack / Teams Webhook Notification */}
+                    <div className="px-4 py-3">
+                      <label htmlFor="new-webhook" className="block">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Bell className="h-3.5 w-3.5 text-[#8a8d87]" strokeWidth={1.75} />
+                            <span className="text-[13.5px] font-medium text-[#17161b]">
+                              {t('create.webhookTitle')}
+                            </span>
+                          </div>
+                          {isEditMode && editingEvent?.hasWebhook && !webhookCleared && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWebhookCleared(true);
+                                setWebhookUrl('');
+                              }}
+                              className="cursor-pointer text-[11px] font-medium text-[#cf3e36] hover:underline"
+                            >
+                              {t('cover.reset')}
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-[#8a8d87]">
+                          {isEditMode && editingEvent?.hasWebhook && !webhookCleared
+                            ? t('create.webhookActive')
+                            : t('create.webhookDesc')}
+                        </div>
+                      </label>
+                      <input
+                        id="new-webhook"
+                        type="url"
+                        maxLength={512}
+                        value={webhookUrl}
+                        onChange={(e) => {
+                          setWebhookUrl(e.target.value);
+                          if (e.target.value.trim()) setWebhookCleared(false);
+                        }}
+                        placeholder={t('create.webhookPlaceholder')}
+                        className="mt-2 w-full rounded-[12px] bg-[#f4f5f2] px-3 py-2 text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
                       />
                     </div>
 
