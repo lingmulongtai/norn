@@ -1,7 +1,10 @@
 import {
+  AlertTriangle,
   Bookmark,
+  Briefcase,
   CalendarPlus,
   Check,
+  ClipboardCheck,
   Clock,
   Copy,
   Download,
@@ -77,6 +80,7 @@ import {
   loadMyTemplate,
   saveMarksAsMyTemplate,
 } from '../lib/myTemplates';
+import { computeShiftBoardStats, downloadPersonalShiftsIcs } from '../lib/shifts';
 import type { Availability, CandidateBlock, PollEvent, PollResponse } from '../types';
 import { CalendarImportPanel } from './CalendarImportPanel';
 import { CustomSlotsGrid } from './CustomSlotsGrid';
@@ -92,6 +96,7 @@ import { LiquidCalendar, type HeatmapFilter } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 import { QrShareDialog } from './QrShareDialog';
 import { ResultsMatrixView } from './ResultsMatrixView';
+import { ShiftBoardView } from './ShiftBoardView';
 import { WeekdayPollGrid } from './WeekdayPollGrid';
 
 interface PollViewProps {
@@ -167,6 +172,8 @@ export function PollView({
   const [editingResponseId, setEditingResponseId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [comment, setComment] = useState('');
+  const [roleTag, setRoleTag] = useState('');
+  const [maxShiftsInput, setMaxShiftsInput] = useState('');
   const [draftMarks, setDraftMarks] = useState<Record<string, Availability>>({});
   const [unavailableAll, setUnavailableAll] = useState(false);
   const [responsePasscodeInput, setResponsePasscodeInput] = useState('');
@@ -178,9 +185,14 @@ export function PollView({
   } | null>(null);
   const [clearedBackup, setClearedBackup] = useState<Record<string, Availability> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingShifts, setSavingShifts] = useState(false);
 
-  // Results / Heatmap / Matrix state
-  const [resultsDisplay, setResultsDisplay] = useState<'visual' | 'matrix'>('visual');
+  const isShiftMode = event.pollKind === 'shift';
+
+  // Results / Heatmap / Matrix / Shift Board state
+  const [resultsDisplay, setResultsDisplay] = useState<'shift' | 'visual' | 'matrix'>(() =>
+    event.pollKind === 'shift' ? 'shift' : 'visual',
+  );
   const [heatmapFilter, setHeatmapFilter] = useState<HeatmapFilter>('all');
   const [durationFilterMin, setDurationFilterMin] = useState<number>(0);
   const [showLiveOverlap, setShowLiveOverlap] = useState<boolean>(false);
@@ -204,7 +216,15 @@ export function PollView({
   const [unlockPasscode, setUnlockPasscode] = useState('');
   const [unlocking, setUnlocking] = useState(false);
   const [pendingAction, setPendingAction] = useState<
-    null | { type: 'decide'; slotKey: string } | { type: 'toggleClose' }
+    | null
+    | { type: 'decide'; slotKey: string }
+    | { type: 'toggleClose' }
+    | {
+        type: 'saveShifts';
+        assignments: Record<string, string[]>;
+        notify?: boolean;
+        toastMsg?: string;
+      }
   >(null);
 
   // Personal imported calendar state (strictly client-side, never uploaded)
@@ -256,6 +276,7 @@ export function PollView({
     setRequiredMemberIds(new Set());
     setDurationFilterMin(0);
     setShowLiveOverlap(false);
+    setResultsDisplay(event.pollKind === 'shift' ? 'shift' : 'visual');
     if (!event.allowMaybe && !event.allowPreferred) setBrush('ok');
     else if (!event.allowMaybe) setBrush((b) => (b === 'maybe' ? 'ok' : b));
     else if (!event.allowPreferred) setBrush((b) => (b === 'preferred' ? 'ok' : b));
@@ -271,6 +292,8 @@ export function PollView({
       setEditingResponseId(existing.id);
       setName(existing.name);
       setComment(existing.comment);
+      setRoleTag(existing.roleTag ?? '');
+      setMaxShiftsInput(existing.maxShifts ? String(existing.maxShifts) : '');
       setDraftMarks({ ...existing.marks });
       setUnavailableAll(Object.keys(existing.marks).length === 0);
     } else {
@@ -279,6 +302,8 @@ export function PollView({
       setEditingResponseId(null);
       setName(getLastDisplayName());
       setComment('');
+      setRoleTag('');
+      setMaxShiftsInput('');
       setDraftMarks({});
       setUnavailableAll(false);
     }
@@ -298,6 +323,8 @@ export function PollView({
       setEditingResponseId(match.id);
       setName(match.name);
       setComment(match.comment);
+      setRoleTag(match.roleTag ?? '');
+      setMaxShiftsInput(match.maxShifts ? String(match.maxShifts) : '');
       setDraftMarks({ ...match.marks });
       setUnavailableAll(Object.keys(match.marks).length === 0);
     }
@@ -309,6 +336,11 @@ export function PollView({
   );
 
   const aggregates = useMemo(() => computeSlotAggregates(event), [event]);
+
+  const shiftStats = useMemo(
+    () => (isShiftMode ? computeShiftBoardStats(event, locale, displayTz) : null),
+    [isShiftMode, event, locale, displayTz],
+  );
 
   const durationOptions = useMemo(() => {
     if (event.granularity !== 'time') return [] as number[];
@@ -432,6 +464,21 @@ export function PollView({
     [myIdentityId, event.responses],
   );
 
+  const myAssignedSlotKeys = useMemo(() => {
+    if (!isShiftMode || !mySavedResponse) return [] as string[];
+    const keys: string[] = [];
+    for (const [slotKey, ids] of Object.entries(event.shiftAssignments ?? {})) {
+      if (ids.includes(mySavedResponse.id)) keys.push(slotKey);
+    }
+    return keys.sort();
+  }, [isShiftMode, mySavedResponse, event.shiftAssignments]);
+
+  const parsedMaxShifts = useMemo(() => {
+    const n = Number(maxShiftsInput);
+    if (!maxShiftsInput.trim() || !Number.isFinite(n) || n < 1) return null;
+    return Math.min(100, Math.floor(n));
+  }, [maxShiftsInput]);
+
   const editingTarget = useMemo(
     () =>
       editingResponseId
@@ -445,6 +492,8 @@ export function PollView({
     if (editingTarget) {
       if (name !== editingTarget.name) return true;
       if (comment !== editingTarget.comment) return true;
+      if (isShiftMode && roleTag !== (editingTarget.roleTag ?? '')) return true;
+      if (isShiftMode && parsedMaxShifts !== (editingTarget.maxShifts ?? null)) return true;
       const draftKeys = Object.keys(draftMarks);
       const savedKeys = Object.keys(editingTarget.marks);
       if (draftKeys.length !== savedKeys.length) return true;
@@ -458,7 +507,17 @@ export function PollView({
       Object.keys(draftMarks).length > 0 ||
       unavailableAll
     );
-  }, [closed, editingTarget, name, comment, draftMarks, unavailableAll]);
+  }, [
+    closed,
+    editingTarget,
+    name,
+    comment,
+    isShiftMode,
+    roleTag,
+    parsedMaxShifts,
+    draftMarks,
+    unavailableAll,
+  ]);
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
@@ -739,6 +798,8 @@ export function PollView({
     setEditingResponseId(resp.id);
     setName(resp.name);
     setComment(resp.comment);
+    setRoleTag(resp.roleTag ?? '');
+    setMaxShiftsInput(resp.maxShifts ? String(resp.maxShifts) : '');
     setDraftMarks({ ...resp.marks });
     setUnavailableAll(Object.keys(resp.marks).length === 0);
     setClearedBackup(null);
@@ -754,6 +815,8 @@ export function PollView({
     setEditingResponseId(null);
     setName('');
     setComment('');
+    setRoleTag('');
+    setMaxShiftsInput('');
     setDraftMarks({});
     setUnavailableAll(false);
     setClearedBackup(null);
@@ -791,6 +854,8 @@ export function PollView({
         name: name.trim(),
         comment: comment.trim(),
         marks: unavailableAll ? {} : draftMarks,
+        roleTag: isShiftMode ? roleTag.trim() || undefined : undefined,
+        maxShifts: isShiftMode ? parsedMaxShifts : undefined,
         editToken: isEditingMine ? (myEditToken ?? saved?.editToken) : undefined,
         responsePasscode: responsePasscodeInput.trim() || undefined,
         newResponsePasscode: showRespPassField ? newResponsePasscode.trim() : undefined,
@@ -895,7 +960,15 @@ export function PollView({
   };
 
   const executeOrganizerAction = async (
-    action: { type: 'decide'; slotKey: string } | { type: 'toggleClose' },
+    action:
+      | { type: 'decide'; slotKey: string }
+      | { type: 'toggleClose' }
+      | {
+          type: 'saveShifts';
+          assignments: Record<string, string[]>;
+          notify?: boolean;
+          toastMsg?: string;
+        },
     passcode?: string,
   ) => {
     try {
@@ -914,6 +987,20 @@ export function PollView({
               })
             : t('poll.toastUndecided'),
         );
+      } else if (action.type === 'saveShifts') {
+        setSavingShifts(true);
+        try {
+          const result = await updateEventApi(event.id, {
+            shiftAssignments: action.assignments,
+            notifyShiftsPublished: Boolean(action.notify),
+            passcode,
+            creatorToken,
+          });
+          onEventUpdated(result.event);
+          if (action.toastMsg) onToast(action.toastMsg);
+        } finally {
+          setSavingShifts(false);
+        }
       } else {
         const result = await updateEventApi(event.id, {
           closed: !event.closed,
@@ -931,7 +1018,15 @@ export function PollView({
   };
 
   const triggerOrganizerAction = (
-    action: { type: 'decide'; slotKey: string } | { type: 'toggleClose' },
+    action:
+      | { type: 'decide'; slotKey: string }
+      | { type: 'toggleClose' }
+      | {
+          type: 'saveShifts';
+          assignments: Record<string, string[]>;
+          notify?: boolean;
+          toastMsg?: string;
+        },
   ) => {
     if (!creatorToken && event.hasPasscode) {
       setPendingAction(action);
@@ -944,6 +1039,13 @@ export function PollView({
     void executeOrganizerAction(action);
   };
 
+  const handleDownloadPersonalShifts = (staff: PollResponse, slotKeys: string[]) => {
+    const count = downloadPersonalShiftsIcs(event, staff, slotKeys);
+    if (count > 0) {
+      onToast(t('shift.toastDownloadedIcs', { name: staff.name, count }));
+    }
+  };
+
   const shareOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const answerUrl = `${shareOrigin}/e/${event.id}`;
   const resultsUrl = `${shareOrigin}/e/${event.id}?view=results`;
@@ -954,7 +1056,9 @@ export function PollView({
       : null;
 
   const inviteMessage = useMemo(() => {
-    const lines = [`【日程調整】${event.title}`];
+    const lines = [
+      `${isShiftMode ? '【シフト募集】' : '【日程調整】'}${event.title}`,
+    ];
     if (event.candidateDates.length > 0) {
       const s = formatDateShortJa(event.candidateDates[0], locale);
       const e = formatDateShortJa(event.candidateDates[event.candidateDates.length - 1], locale);
@@ -969,7 +1073,7 @@ export function PollView({
     if (event.description) lines.push(event.description);
     lines.push(answerUrl);
     return lines.join('\n');
-  }, [event, locale, answerUrl]);
+  }, [event, isShiftMode, locale, answerUrl]);
 
   const lineShareUrl = useMemo(
     () => `https://line.me/R/share?text=${encodeURIComponent(inviteMessage)}`,
@@ -980,12 +1084,14 @@ export function PollView({
     const mentions = expectedRosterStatus.pending.map((m) => `${m}さん`).join('・');
     const lines = [
       `${mentions}、お疲れさまです！`,
-      `「${event.title}」の日程調整のご回答をお願いします。`,
+      isShiftMode
+        ? `「${event.title}」の希望シフトのご提出をお願いします。`
+        : `「${event.title}」の日程調整のご回答をお願いします。`,
       event.deadline ? `締切: ${formatDeadlineShortJa(event.deadline, locale)}` : null,
       answerUrl,
     ].filter(Boolean);
     return lines.join('\n');
-  }, [expectedRosterStatus.pending, event.title, event.deadline, locale, answerUrl]);
+  }, [expectedRosterStatus.pending, event.title, event.deadline, isShiftMode, locale, answerUrl]);
 
   const decisionAnnouncement = useMemo(() => {
     if (!event.decidedSlot) return '';
@@ -1190,6 +1296,19 @@ export function PollView({
               </div>
 
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8a8d87] tabular-nums">
+                {isShiftMode && (
+                  <>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#17161b] px-2 py-0.5 text-[10.5px] font-medium text-[#fefffd]">
+                      <Briefcase className="h-2.5 w-2.5" strokeWidth={2} />
+                      <span>{t('poll.shiftBadge')}</span>
+                    </span>
+                    {event.requiredHeadcount && (
+                      <span className="rounded-full bg-[#ebedea] px-2 py-0.5 text-[10.5px] font-medium text-[#5e605c]">
+                        {t('poll.shiftRequiredBadge', { count: event.requiredHeadcount })}
+                      </span>
+                    )}
+                  </>
+                )}
                 <span>{granularityText}</span>
                 {event.scheduleKind === 'weekdays' && (
                   <>
@@ -1483,18 +1602,24 @@ export function PollView({
                   size="md"
                   aria-label={t('matrix.viewSwitchAria')}
                   value={resultsDisplay}
-                  onValueChange={(v) => setResultsDisplay(v as 'visual' | 'matrix')}
-                  className={resultsDisplay === 'matrix' ? 'w-full sm:w-auto' : 'shrink-0'}
+                  onValueChange={(v) => setResultsDisplay(v as 'shift' | 'visual' | 'matrix')}
+                  className={resultsDisplay !== 'visual' ? 'w-full sm:w-auto' : 'shrink-0'}
                 >
+                  {isShiftMode && (
+                    <GooeyTabItem value="shift">
+                      <ClipboardCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{t('poll.viewShiftShort')}</span>
+                    </GooeyTabItem>
+                  )}
                   <GooeyTabItem value="visual">
                     <Grid2x2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    {resultsDisplay === 'matrix' && (
+                    {resultsDisplay !== 'visual' && (
                       <span className="sm:hidden">{t('poll.viewVisualShort')}</span>
                     )}
                   </GooeyTabItem>
                   <GooeyTabItem value="matrix">
                     <Table2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    {resultsDisplay === 'matrix' && (
+                    {resultsDisplay !== 'visual' && (
                       <span className="sm:hidden">{t('poll.viewMatrixShort')}</span>
                     )}
                   </GooeyTabItem>
@@ -1612,6 +1737,23 @@ export function PollView({
                 )}
               </div>
             </div>
+          ) : viewMode === 'results' && resultsDisplay === 'shift' && shiftStats ? (
+            <ShiftBoardView
+              event={event}
+              stats={shiftStats}
+              canEdit={isOrganizer || event.hasPasscode}
+              saving={savingShifts}
+              shareUrl={answerUrl}
+              onUpdateAssignments={(next, opts) =>
+                triggerOrganizerAction({
+                  type: 'saveShifts',
+                  assignments: next,
+                  notify: opts?.notify,
+                  toastMsg: opts?.toastMsg,
+                })
+              }
+              onToast={onToast}
+            />
           ) : viewMode === 'results' && resultsDisplay === 'matrix' ? (
             <ResultsMatrixView
               event={event}
@@ -1770,12 +1912,12 @@ export function PollView({
                       importedEvents.length > 0 ||
                       clearedBackup,
                   )
-                : resultsDisplay !== 'matrix';
+                : resultsDisplay === 'visual';
 
-            if (!hasMobileCaption && resultsDisplay === 'matrix') return null;
+            if (!hasMobileCaption && resultsDisplay !== 'visual') return null;
 
             const mobileTightRight =
-              viewMode === 'results' && !activeMember && resultsDisplay !== 'matrix';
+              viewMode === 'results' && !activeMember && resultsDisplay === 'visual';
 
             return (
               <div
@@ -1893,6 +2035,19 @@ export function PollView({
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8a8d87] tabular-nums">
+              {isShiftMode && (
+                <>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#17161b] px-2 py-0.5 text-[10.5px] font-medium text-[#fefffd]">
+                    <Briefcase className="h-2.5 w-2.5" strokeWidth={2} />
+                    <span>{t('poll.shiftBadge')}</span>
+                  </span>
+                  {event.requiredHeadcount && (
+                    <span className="rounded-full bg-[#ebedea] px-2 py-0.5 text-[10.5px] font-medium text-[#5e605c]">
+                      {t('poll.shiftRequiredBadge', { count: event.requiredHeadcount })}
+                    </span>
+                  )}
+                </>
+              )}
               <span>{granularityText}</span>
               {event.scheduleKind === 'weekdays' && (
                 <>
@@ -2295,6 +2450,81 @@ export function PollView({
                   />
                 </div>
 
+                {/* Shift Mode Staff Metadata: Role/Position Tag & Max Desired Shifts */}
+                {isShiftMode && !closed && (
+                  <div className="space-y-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3.5">
+                    {event.shiftRoles && event.shiftRoles.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 text-[12px] font-medium text-[#5e605c]">
+                          {t('poll.roleTagLabel')}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRoleTag('')}
+                            className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                              !roleTag
+                                ? 'bg-[#17161b] text-[#fefffd]'
+                                : 'bg-[#fefffd] text-[#5e605c] ring-1 ring-[var(--hairline-strong)] hover:text-[#17161b]'
+                            }`}
+                          >
+                            {t('poll.roleTagNone')}
+                          </button>
+                          {event.shiftRoles.map((role) => (
+                            <button
+                              key={role}
+                              type="button"
+                              onClick={() => setRoleTag(roleTag === role ? '' : role)}
+                              className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                                roleTag === role
+                                  ? 'bg-[#17161b] text-[#fefffd]'
+                                  : 'bg-[#fefffd] text-[#17161b] ring-1 ring-[var(--hairline-strong)] hover:bg-[#ebedea]'
+                              }`}
+                            >
+                              {role}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div>
+                      <label
+                        htmlFor="norn-max-shifts"
+                        className="mb-1.5 block text-[12px] font-medium text-[#5e605c]"
+                      >
+                        {t('poll.maxShiftsLabel')}
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {['', '2', '3', '5', '10'].map((val) => (
+                          <button
+                            key={val || 'none'}
+                            type="button"
+                            onClick={() => setMaxShiftsInput(val)}
+                            className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium tabular-nums transition-colors ${
+                              maxShiftsInput === val
+                                ? 'bg-[#17161b] text-[#fefffd]'
+                                : 'bg-[#fefffd] text-[#5e605c] ring-1 ring-[var(--hairline-strong)] hover:text-[#17161b]'
+                            }`}
+                          >
+                            {val ? `${val}${t('poll.maxShiftsUnit')}` : t('poll.maxShiftsUnlimited')}
+                          </button>
+                        ))}
+                        <input
+                          id="norn-max-shifts"
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={maxShiftsInput}
+                          onChange={(e) => setMaxShiftsInput(e.target.value)}
+                          placeholder={t('poll.maxShiftsPlaceholder')}
+                          className="apple-input w-[68px] px-2 py-1 text-center text-[12px] tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Selected summary + My Weekly Template + Tentative .ics + "None work" toggle */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-[13px] text-[#5e605c] tabular-nums">
@@ -2522,6 +2752,36 @@ export function PollView({
             </div>
           ) : event.resultsRestricted ? (
             <div className="space-y-4 pt-5">
+              {isShiftMode && mySavedResponse && myAssignedSlotKeys.length > 0 && (
+                <div className="rounded-2xl border border-[var(--hairline)] bg-[#ebedea] p-3.5">
+                  <div className="text-[12.5px] font-semibold text-[#17161b]">
+                    {t('shift.myAssignedTitle', { count: myAssignedSlotKeys.length })}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {myAssignedSlotKeys.slice(0, 6).map((k) => (
+                      <span
+                        key={k}
+                        className="rounded-full bg-[#fefffd] px-2.5 py-0.5 text-[11px] font-medium text-[#17161b] tabular-nums"
+                      >
+                        {formatSlotKeyJa(event, k, locale, displayTz)}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="mt-3">
+                    <InkButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() =>
+                        handleDownloadPersonalShifts(mySavedResponse, myAssignedSlotKeys)
+                      }
+                      className="w-full"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
+                      <span>{t('shift.downloadPersonalIcs')}</span>
+                    </InkButton>
+                  </div>
+                </div>
+              )}
               {!closed && (
                 <InkButton
                   variant="primary"
@@ -2613,6 +2873,111 @@ export function PollView({
                       )}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Personal Confirmed Shifts Card (1-tap personal .ics export for my own assigned shifts) */}
+              {isShiftMode && mySavedResponse && myAssignedSlotKeys.length > 0 && (
+                <div className="rounded-2xl border border-[var(--hairline)] bg-[#ebedea] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-semibold text-[#17161b] tabular-nums">
+                      {t('shift.myAssignedTitle', { count: myAssignedSlotKeys.length })}
+                    </span>
+                    <InkButton
+                      variant="primary"
+                      size="xs"
+                      onClick={() =>
+                        handleDownloadPersonalShifts(mySavedResponse, myAssignedSlotKeys)
+                      }
+                    >
+                      <CalendarPlus className="h-3 w-3" strokeWidth={1.85} />
+                      <span>{t('shift.downloadPersonalIcs')}</span>
+                    </InkButton>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {myAssignedSlotKeys.slice(0, 8).map((k) => (
+                      <span
+                        key={k}
+                        className="rounded-full bg-[#fefffd] px-2.5 py-0.5 text-[11px] font-medium text-[#17161b] tabular-nums"
+                      >
+                        {formatSlotKeyJa(event, k, locale, displayTz)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Staff Workload & Per-Staff Personal .ics Summary (Shift Mode) */}
+              {isShiftMode && shiftStats && shiftStats.workloads.length > 0 && (
+                <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3.5">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#17161b]">
+                      <Briefcase className="h-3.5 w-3.5 text-[#5e605c]" strokeWidth={1.8} />
+                      <span>{t('shift.staffSummaryTitle')}</span>
+                    </h3>
+                    <span className="text-[11px] text-[#8a8d87] tabular-nums">
+                      {shiftStats.totalAssignedSeats}
+                      {t('common.unit.slot')}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-[var(--hairline)]">
+                    {shiftStats.workloads.map((w) => (
+                      <div
+                        key={w.response.id}
+                        className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-[13px] font-medium text-[#17161b]">
+                              {w.response.name}
+                            </span>
+                            {w.response.roleTag && (
+                              <span className="rounded-full bg-[#ebedea] px-2 py-0.5 text-[10px] font-medium text-[#5e605c]">
+                                {w.response.roleTag}
+                              </span>
+                            )}
+                            {w.overLimit && w.maxShifts && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-[#cf3e36]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#b8322a]">
+                                <AlertTriangle className="h-2.5 w-2.5" strokeWidth={2.2} />
+                                <span>{t('shift.staffOverLimit', { max: w.maxShifts })}</span>
+                              </span>
+                            )}
+                            {!w.overLimit && w.maxShifts && (
+                              <span className="text-[10.5px] text-[#8a8d87] tabular-nums">
+                                {t('shift.staffLimitTag', { max: w.maxShifts })}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="text-[12px] font-semibold text-[#17161b] tabular-nums">
+                            {w.assignedCount}
+                            {t('common.unit.slot')}
+                            {w.totalHours !== null && w.assignedCount > 0 && (
+                              <span className="ml-1 font-normal text-[#5e605c]">
+                                ({w.totalHours}h)
+                              </span>
+                            )}
+                          </span>
+                          {w.assignedCount > 0 && (
+                            <InkButton
+                              variant="secondary"
+                              size="xs"
+                              round
+                              title={t('shift.downloadPersonalIcs')}
+                              aria-label={`${w.response.name} ${t('shift.downloadPersonalIcs')}`}
+                              onClick={() =>
+                                handleDownloadPersonalShifts(w.response, w.assignedSlotKeys)
+                              }
+                            >
+                              <Download className="h-3 w-3" strokeWidth={1.85} />
+                            </InkButton>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
