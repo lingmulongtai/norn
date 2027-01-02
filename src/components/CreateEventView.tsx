@@ -45,6 +45,7 @@ import type {
   CustomSlotOption,
   PeriodOption,
   PollEvent,
+  PollKind,
   ResultsVisibility,
   ScheduleGranularity,
   ScheduleKind,
@@ -66,11 +67,19 @@ import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 import { WeekdayPollGrid } from './WeekdayPollGrid';
 
+export type CreatePresetId =
+  | 'schedule'
+  | 'shift-shop'
+  | 'shift-event'
+  | 'shift-weekly'
+  | 'booking';
+
 interface CreateEventViewProps {
   headerSlot?: React.ReactNode;
   editingEvent?: PollEvent | null;
   creatorToken?: string;
   initialTemplate?: PollEvent | null;
+  initialPreset?: CreatePresetId | null;
   onClearTemplate?: () => void;
   onCoverPreviewChange?: (cover: string | null, credit?: CoverCredit | null) => void;
   onCreated?: (event: PollEvent, creatorToken: string) => void;
@@ -78,6 +87,56 @@ interface CreateEventViewProps {
   onCancelEdit?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onToast: (message: string) => void;
+}
+
+const SHOP_SHIFT_PERIODS_JA: PeriodOption[] = [
+  { id: 'early', label: '早番', start: '09:00', end: '13:00' },
+  { id: 'mid', label: '中番', start: '13:00', end: '17:00' },
+  { id: 'late', label: '遅番', start: '17:00', end: '21:00' },
+];
+const SHOP_SHIFT_PERIODS_EN: PeriodOption[] = [
+  { id: 'early', label: 'Morning', start: '09:00', end: '13:00' },
+  { id: 'mid', label: 'Mid', start: '13:00', end: '17:00' },
+  { id: 'late', label: 'Late', start: '17:00', end: '21:00' },
+];
+const EVENT_SHIFT_PERIODS_JA: PeriodOption[] = [
+  { id: 'prep', label: '準備', start: '08:00', end: '11:00' },
+  { id: 'live', label: '本番', start: '11:00', end: '17:00' },
+  { id: 'close', label: '撤収', start: '17:00', end: '20:00' },
+];
+const EVENT_SHIFT_PERIODS_EN: PeriodOption[] = [
+  { id: 'prep', label: 'Setup', start: '08:00', end: '11:00' },
+  { id: 'live', label: 'Live', start: '11:00', end: '17:00' },
+  { id: 'close', label: 'Close', start: '17:00', end: '20:00' },
+];
+const WEEKLY_SHIFT_PERIODS_JA: PeriodOption[] = [
+  { id: 'early', label: '早番', start: '09:00', end: '15:00' },
+  { id: 'late', label: '遅番', start: '15:00', end: '21:00' },
+];
+const WEEKLY_SHIFT_PERIODS_EN: PeriodOption[] = [
+  { id: 'early', label: 'Day', start: '09:00', end: '15:00' },
+  { id: 'late', label: 'Evening', start: '15:00', end: '21:00' },
+];
+
+function getNextMonthIso(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function parseShiftRolesText(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[\n,、]+/)) {
+    const clean = part.trim().slice(0, 24);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 12) break;
+  }
+  return out;
 }
 
 const HOUR_STRINGS = Array.from({ length: 25 }, (_, i) => minutesToHHMM(i * 60));
@@ -145,6 +204,7 @@ export function CreateEventView({
   editingEvent = null,
   creatorToken,
   initialTemplate = null,
+  initialPreset = null,
   onClearTemplate,
   onCoverPreviewChange,
   onCreated,
@@ -154,10 +214,78 @@ export function CreateEventView({
   onToast,
 }: CreateEventViewProps) {
   const { locale, t } = useI18n();
+  const isJa = locale === 'ja';
   const isEditMode = Boolean(editingEvent);
   const seed = editingEvent ?? initialTemplate;
   const initialDeadline = splitDeadline(editingEvent?.deadline);
   const granularityLocked = Boolean(editingEvent && editingEvent.responseCount > 0);
+
+  const presetDefaults = useMemo(() => {
+    if (seed || !initialPreset || initialPreset === 'schedule') return null;
+    if (initialPreset === 'shift-shop') {
+      return {
+        pollKind: 'shift' as PollKind,
+        granularity: 'period' as ScheduleGranularity,
+        scheduleKind: 'dates' as ScheduleKind,
+        periods: (isJa ? SHOP_SHIFT_PERIODS_JA : SHOP_SHIFT_PERIODS_EN).map((p) => ({ ...p })),
+        requiredHeadcount: 2,
+        shiftRoles: isJa ? ['ホール', 'キッチン'] : ['Front', 'Kitchen'],
+        allowPreferred: true,
+        allowMaybe: true,
+        singleChoice: false,
+        maxVotesPerSlot: null as number | null,
+        stepMinutes: 60 as 15 | 30 | 60 | 120,
+        candidateDates: [] as string[],
+      };
+    }
+    if (initialPreset === 'shift-event') {
+      return {
+        pollKind: 'shift' as PollKind,
+        granularity: 'period' as ScheduleGranularity,
+        scheduleKind: 'dates' as ScheduleKind,
+        periods: (isJa ? EVENT_SHIFT_PERIODS_JA : EVENT_SHIFT_PERIODS_EN).map((p) => ({ ...p })),
+        requiredHeadcount: 3,
+        shiftRoles: isJa ? ['受付', '誘導', '撮影'] : ['Desk', 'Guide', 'Photo'],
+        allowPreferred: true,
+        allowMaybe: true,
+        singleChoice: false,
+        maxVotesPerSlot: null as number | null,
+        stepMinutes: 60 as 15 | 30 | 60 | 120,
+        candidateDates: [] as string[],
+      };
+    }
+    if (initialPreset === 'shift-weekly') {
+      return {
+        pollKind: 'shift' as PollKind,
+        granularity: 'period' as ScheduleGranularity,
+        scheduleKind: 'weekdays' as ScheduleKind,
+        periods: (isJa ? WEEKLY_SHIFT_PERIODS_JA : WEEKLY_SHIFT_PERIODS_EN).map((p) => ({ ...p })),
+        requiredHeadcount: 2,
+        shiftRoles: [] as string[],
+        allowPreferred: true,
+        allowMaybe: true,
+        singleChoice: false,
+        maxVotesPerSlot: null as number | null,
+        stepMinutes: 60 as 15 | 30 | 60 | 120,
+        candidateDates: ['dow:1', 'dow:2', 'dow:3', 'dow:4', 'dow:5', 'dow:6', 'dow:7'],
+      };
+    }
+    // booking (1-on-1 / duty slot)
+    return {
+      pollKind: 'schedule' as PollKind,
+      granularity: 'time' as ScheduleGranularity,
+      scheduleKind: 'dates' as ScheduleKind,
+      periods: getDefaultPeriods(locale),
+      requiredHeadcount: 2,
+      shiftRoles: [] as string[],
+      allowPreferred: false,
+      allowMaybe: false,
+      singleChoice: true,
+      maxVotesPerSlot: 1 as number | null,
+      stepMinutes: 30 as 15 | 30 | 60 | 120,
+      candidateDates: [] as string[],
+    };
+  }, [seed, initialPreset, isJa, locale]);
 
   const [initialSeedTitle, setInitialSeedTitle] = useState(() =>
     editingEvent
@@ -169,7 +297,9 @@ export function CreateEventView({
   const [initialSeedPeriods, setInitialSeedPeriods] = useState<PeriodOption[]>(() =>
     seed?.timeConfig.periods.length
       ? seed.timeConfig.periods.map((p) => ({ ...p }))
-      : getDefaultPeriods(locale),
+      : presetDefaults
+        ? presetDefaults.periods.map((p) => ({ ...p }))
+        : getDefaultPeriods(locale),
   );
   const [initialSeedCustomSlots, setInitialSeedCustomSlots] = useState<CustomSlotOption[]>(
     () => (seed?.timeConfig.customSlots ?? []).map((s) => ({ ...s })),
@@ -180,14 +310,27 @@ export function CreateEventView({
   );
   const [title, setTitle] = useState(() => initialSeedTitle);
   const [description, setDescription] = useState(() => seed?.description ?? '');
+  const [pollKind, setPollKind] = useState<PollKind>(
+    () => seed?.pollKind ?? presetDefaults?.pollKind ?? 'schedule',
+  );
+  const [requiredHeadcount, setRequiredHeadcount] = useState<number>(
+    () => seed?.requiredHeadcount ?? presetDefaults?.requiredHeadcount ?? 2,
+  );
+  const [shiftRolesText, setShiftRolesText] = useState<string>(() =>
+    (seed?.shiftRoles ?? presetDefaults?.shiftRoles ?? []).join(', '),
+  );
   const [granularity, setGranularity] = useState<ScheduleGranularity>(
-    () => seed?.granularity ?? 'date',
+    () => seed?.granularity ?? presetDefaults?.granularity ?? 'date',
   );
   const [scheduleKind, setScheduleKind] = useState<ScheduleKind>(
-    () => seed?.scheduleKind ?? 'dates',
+    () => seed?.scheduleKind ?? presetDefaults?.scheduleKind ?? 'dates',
   );
   const [candidateMarks, setCandidateMarks] = useState<Record<string, Availability>>(() =>
-    seed ? marksFromDates(seed.candidateDates) : {},
+    seed
+      ? marksFromDates(seed.candidateDates)
+      : presetDefaults?.candidateDates.length
+        ? marksFromDates(presetDefaults.candidateDates)
+        : {},
   );
   const [customSlots, setCustomSlots] = useState<CustomSlotOption[]>(() =>
     initialSeedCustomSlots.map((s) => ({ ...s })),
@@ -209,7 +352,7 @@ export function CreateEventView({
     () => seed?.timeConfig.endMinute ?? 21 * 60,
   );
   const [stepMinutes, setStepMinutes] = useState<15 | 30 | 60 | 120>(
-    () => seed?.timeConfig.stepMinutes ?? 60,
+    () => seed?.timeConfig.stepMinutes ?? presetDefaults?.stepMinutes ?? 60,
   );
   const [periods, setPeriods] = useState<PeriodOption[]>(() =>
     initialSeedPeriods.map((p) => ({ ...p })),
@@ -260,15 +403,21 @@ export function CreateEventView({
     ),
   );
   const [advancedSettledOpen, setAdvancedSettledOpen] = useState(() => advancedOpen);
-  const [allowMaybe, setAllowMaybe] = useState(() => seed?.allowMaybe ?? true);
-  const [allowPreferred, setAllowPreferred] = useState(() => Boolean(seed?.allowPreferred));
+  const [allowMaybe, setAllowMaybe] = useState(
+    () => seed?.allowMaybe ?? presetDefaults?.allowMaybe ?? true,
+  );
+  const [allowPreferred, setAllowPreferred] = useState(
+    () => Boolean(seed?.allowPreferred ?? presetDefaults?.allowPreferred),
+  );
   const [location, setLocation] = useState(() => seed?.location ?? '');
   const [expectedMembersText, setExpectedMembersText] = useState(() =>
     (seed?.expectedMembers ?? []).join('\n'),
   );
-  const [singleChoice, setSingleChoice] = useState(() => Boolean(seed?.singleChoice));
+  const [singleChoice, setSingleChoice] = useState(
+    () => Boolean(seed?.singleChoice ?? presetDefaults?.singleChoice),
+  );
   const [maxVotesPerSlot, setMaxVotesPerSlot] = useState<number | null>(
-    () => seed?.maxVotesPerSlot ?? null,
+    () => seed?.maxVotesPerSlot ?? presetDefaults?.maxVotesPerSlot ?? null,
   );
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookCleared, setWebhookCleared] = useState(false);
@@ -283,6 +432,7 @@ export function CreateEventView({
     () => parseExpectedMembersText(expectedMembersText),
     [expectedMembersText],
   );
+  const shiftRoles = useMemo(() => parseShiftRolesText(shiftRolesText), [shiftRolesText]);
   const bulkParsedSlots = useMemo(
     () => (bulkTextInput.trim() ? parseTextToCustomSlots(bulkTextInput) : []),
     [bulkTextInput],
@@ -378,6 +528,9 @@ export function CreateEventView({
     setTitle(nextTitle);
     setDescription(nextSeed.description);
     setGranularity(nextSeed.granularity);
+    setPollKind(nextSeed.pollKind ?? 'schedule');
+    setRequiredHeadcount(nextSeed.requiredHeadcount ?? 2);
+    setShiftRolesText((nextSeed.shiftRoles ?? []).join(', '));
     setScheduleKind(nextSeed.scheduleKind ?? 'dates');
     setCandidateMarks(marksFromDates(nextSeed.candidateDates));
     setCustomSlots(nextCustom.map((s) => ({ ...s })));
@@ -483,21 +636,28 @@ export function CreateEventView({
     return JSON.stringify({
       title: initialSeedTitle,
       description: src?.description ?? '',
-      granularity: src?.granularity ?? 'date',
-      scheduleKind: src?.scheduleKind ?? 'dates',
-      dates: src ? [...src.candidateDates].sort() : [],
+      pollKind: src?.pollKind ?? presetDefaults?.pollKind ?? 'schedule',
+      requiredHeadcount: src?.requiredHeadcount ?? presetDefaults?.requiredHeadcount ?? 2,
+      shiftRoles: src?.shiftRoles ?? presetDefaults?.shiftRoles ?? [],
+      granularity: src?.granularity ?? presetDefaults?.granularity ?? 'date',
+      scheduleKind: src?.scheduleKind ?? presetDefaults?.scheduleKind ?? 'dates',
+      dates: src
+        ? [...src.candidateDates].sort()
+        : presetDefaults?.candidateDates
+          ? [...presetDefaults.candidateDates].sort()
+          : [],
       startMinute: src?.timeConfig.startMinute ?? 10 * 60,
       endMinute: src?.timeConfig.endMinute ?? 21 * 60,
-      stepMinutes: src?.timeConfig.stepMinutes ?? 60,
+      stepMinutes: src?.timeConfig.stepMinutes ?? presetDefaults?.stepMinutes ?? 60,
       periods: initialSeedPeriods,
       customSlots: initialSeedCustomSlots,
       timeZone: src?.timeZone || getBrowserTimeZone(),
-      allowMaybe: src?.allowMaybe ?? true,
-      allowPreferred: Boolean(src?.allowPreferred),
+      allowMaybe: src?.allowMaybe ?? presetDefaults?.allowMaybe ?? true,
+      allowPreferred: Boolean(src?.allowPreferred ?? presetDefaults?.allowPreferred),
       location: src?.location ?? '',
       expectedMembers: src?.expectedMembers ?? [],
-      singleChoice: Boolean(src?.singleChoice),
-      maxVotesPerSlot: src?.maxVotesPerSlot ?? null,
+      singleChoice: Boolean(src?.singleChoice ?? presetDefaults?.singleChoice),
+      maxVotesPerSlot: src?.maxVotesPerSlot ?? presetDefaults?.maxVotesPerSlot ?? null,
       webhookUrl: '',
       webhookCleared: false,
       deadline: dl.date ? `${dl.date}T${dl.time}` : '',
@@ -507,13 +667,23 @@ export function CreateEventView({
       coverCredit: src?.coverCredit ?? null,
       passcode: '',
     });
-  }, [editingEvent, initialTemplate, initialSeedTitle, initialSeedPeriods, initialSeedCustomSlots]);
+  }, [
+    editingEvent,
+    initialTemplate,
+    presetDefaults,
+    initialSeedTitle,
+    initialSeedPeriods,
+    initialSeedCustomSlots,
+  ]);
 
   const currentSnapshot = useMemo(
     () =>
       JSON.stringify({
         title,
         description,
+        pollKind,
+        requiredHeadcount,
+        shiftRoles,
         granularity,
         scheduleKind,
         dates: selectedDates,
@@ -541,6 +711,9 @@ export function CreateEventView({
     [
       title,
       description,
+      pollKind,
+      requiredHeadcount,
+      shiftRoles,
       granularity,
       scheduleKind,
       selectedDates,
@@ -686,13 +859,67 @@ export function CreateEventView({
     handleCalendarMarksChange(next);
   };
 
+  const applyShiftQuickPreset = (kind: 'shop' | 'event' | 'weekly') => {
+    setPollKind('shift');
+    setAllowPreferred(true);
+    if (!granularityLocked) setGranularity('period');
+    if (kind === 'shop') {
+      if (!granularityLocked) setScheduleKind('dates');
+      setPeriods((isJa ? SHOP_SHIFT_PERIODS_JA : SHOP_SHIFT_PERIODS_EN).map((p) => ({ ...p })));
+      setRequiredHeadcount(2);
+      if (!shiftRolesText.trim()) setShiftRolesText(isJa ? 'ホール, キッチン' : 'Front, Kitchen');
+    } else if (kind === 'event') {
+      if (!granularityLocked) setScheduleKind('dates');
+      setPeriods((isJa ? EVENT_SHIFT_PERIODS_JA : EVENT_SHIFT_PERIODS_EN).map((p) => ({ ...p })));
+      setRequiredHeadcount(3);
+      if (!shiftRolesText.trim()) setShiftRolesText(isJa ? '受付, 誘導, 撮影' : 'Desk, Guide, Photo');
+    } else {
+      if (!granularityLocked) {
+        setScheduleKind('weekdays');
+        setCandidateMarks(
+          marksFromDates(['dow:1', 'dow:2', 'dow:3', 'dow:4', 'dow:5', 'dow:6', 'dow:7']),
+        );
+      }
+      setPeriods(
+        (isJa ? WEEKLY_SHIFT_PERIODS_JA : WEEKLY_SHIFT_PERIODS_EN).map((p) => ({ ...p })),
+      );
+      setRequiredHeadcount(2);
+    }
+  };
+
   const quickMorphItems = useMemo<GooeyMorphItem[]>(() => {
     const allMonth = getMonthDates(month);
+    const firstHalf = allMonth.filter((d) => Number(d.slice(8, 10)) <= 15);
+    const secondHalf = allMonth.filter((d) => Number(d.slice(8, 10)) >= 16);
+    const nextMonthYm = getNextMonthIso(month);
+    const nextMonthDates = getMonthDates(nextMonthYm);
     const weekendSet = new Set(getMonthWeekends(month));
     const weekdays = allMonth.filter((d) => !weekendSet.has(d));
     const next7 = Array.from({ length: 7 }, (_, i) => addDaysFromToday(i));
 
     const items: GooeyMorphItem[] = [
+      ...(pollKind === 'shift'
+        ? [
+            {
+              id: 'first-half',
+              label: t('create.quickFirstHalf'),
+              onSelect: () => applyPreset(firstHalf),
+            },
+            {
+              id: 'second-half',
+              label: t('create.quickSecondHalf'),
+              onSelect: () => applyPreset(secondHalf),
+            },
+            {
+              id: 'next-month',
+              label: t('create.quickNextMonth'),
+              onSelect: () => {
+                setMonth(nextMonthYm);
+                applyPreset(nextMonthDates);
+              },
+            },
+          ]
+        : []),
       {
         id: 'weekends',
         label: t('create.quickWeekends'),
@@ -733,7 +960,7 @@ export function CreateEventView({
       });
     }
     return items;
-  }, [month, selectedDates.length, customSlots.length, candidateMarks, t]);
+  }, [month, pollKind, selectedDates.length, customSlots.length, candidateMarks, t]);
 
   const removeCandidateDate = (iso: string) => {
     const next = { ...candidateMarks };
@@ -900,6 +1127,7 @@ export function CreateEventView({
           title: title.trim(),
           description: description.trim(),
           granularity: granularityLocked ? undefined : granularity,
+          pollKind,
           scheduleKind: granularityLocked ? undefined : scheduleKind,
           timeConfig,
           candidateDates: selectedDates,
@@ -911,6 +1139,8 @@ export function CreateEventView({
           expectedMembers,
           maxVotesPerSlot,
           singleChoice,
+          requiredHeadcount: pollKind === 'shift' ? requiredHeadcount : null,
+          shiftRoles: pollKind === 'shift' ? shiftRoles : [],
           webhookUrl: resolvedWebhook,
           deadline: deadlineValue || null,
           resultsVisibility,
@@ -927,6 +1157,7 @@ export function CreateEventView({
           title: title.trim(),
           description: description.trim(),
           granularity,
+          pollKind,
           scheduleKind: granularity === 'custom' ? 'dates' : scheduleKind,
           timeConfig,
           candidateDates: selectedDates,
@@ -938,6 +1169,8 @@ export function CreateEventView({
           expectedMembers,
           maxVotesPerSlot,
           singleChoice,
+          requiredHeadcount: pollKind === 'shift' ? requiredHeadcount : null,
+          shiftRoles: pollKind === 'shift' ? shiftRoles : [],
           webhookUrl: webhookUrl.trim() || null,
           deadline: deadlineValue || null,
           resultsVisibility,
@@ -1010,20 +1243,49 @@ export function CreateEventView({
               {leftTab === 'dates' && !pickingDeadline && scheduleKind === 'dates' && (
                 <div className="ml-auto inline-flex items-center gap-2">
                   <div className="hidden items-center gap-1.5 sm:inline-flex">
-                    <InkButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => applyPreset(getMonthWeekends(month))}
-                    >
-                      {t('create.presetWeekends')}
-                    </InkButton>
-                    <InkButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => applyPreset(getMonthDates(month))}
-                    >
-                      {t('create.presetAllMonth')}
-                    </InkButton>
+                    {pollKind === 'shift' ? (
+                      <>
+                        <InkButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            applyPreset(
+                              getMonthDates(month).filter((d) => Number(d.slice(8, 10)) <= 15),
+                            )
+                          }
+                        >
+                          {t('create.quickFirstHalf')}
+                        </InkButton>
+                        <InkButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            applyPreset(
+                              getMonthDates(month).filter((d) => Number(d.slice(8, 10)) >= 16),
+                            )
+                          }
+                        >
+                          {t('create.quickSecondHalf')}
+                        </InkButton>
+                      </>
+                    ) : (
+                      <>
+                        <InkButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => applyPreset(getMonthWeekends(month))}
+                        >
+                          {t('create.presetWeekends')}
+                        </InkButton>
+                        <InkButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => applyPreset(getMonthDates(month))}
+                        >
+                          {t('create.presetAllMonth')}
+                        </InkButton>
+                      </>
+                    )}
                   </div>
                   <GooeyMorphCard
                     title={t('create.quickTitle')}
@@ -1229,6 +1491,37 @@ export function CreateEventView({
 
           <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
             <div className="studio-scroll flex-1 space-y-4 px-4 py-4 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:py-4">
+            {/* Purpose Mode Switcher: Schedule vs Shift Scheduling */}
+            <div>
+              <GooeyTabs
+                size="md"
+                aria-label={t('create.pollKindAria')}
+                value={pollKind}
+                onValueChange={(v) => {
+                  const nextKind = v as PollKind;
+                  setPollKind(nextKind);
+                  if (
+                    nextKind === 'shift' &&
+                    !isEditMode &&
+                    granularity === 'date' &&
+                    selectedDates.length === 0
+                  ) {
+                    setGranularity('period');
+                    setPeriods(
+                      (isJa ? SHOP_SHIFT_PERIODS_JA : SHOP_SHIFT_PERIODS_EN).map((p) => ({
+                        ...p,
+                      })),
+                    );
+                    setAllowPreferred(true);
+                  }
+                }}
+                className="w-full"
+              >
+                <GooeyTabItem value="schedule">{t('create.pollKindSchedule')}</GooeyTabItem>
+                <GooeyTabItem value="shift">{t('create.pollKindShift')}</GooeyTabItem>
+              </GooeyTabs>
+            </div>
+
             {/* Event Title */}
             <div>
               <label
@@ -1243,10 +1536,107 @@ export function CreateEventView({
                 maxLength={80}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder={t('create.titlePlaceholder')}
+                placeholder={
+                  pollKind === 'shift'
+                    ? isJa
+                      ? '例：5月前半カフェシフト / 学園祭運営スタッフ'
+                      : 'e.g. May Store Shifts / Event Crew'
+                    : t('create.titlePlaceholder')
+                }
                 className="apple-input w-full px-3.5 py-2.5 text-[14px] text-[#17161b] placeholder:text-[#8a8d87]"
               />
             </div>
+
+            {/* Dedicated Shift Mode Settings (cleanly shown only when pollKind === 'shift') */}
+            {pollKind === 'shift' && (
+              <div className="apple-group-card divide-y divide-black/[0.06]">
+                {!isEditMode && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                    <span className="text-[12px] font-medium text-[#5e605c]">
+                      {t('create.shiftPresetsLabel')}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <InkButton
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => applyShiftQuickPreset('shop')}
+                      >
+                        {t('create.shiftPresetShop')}
+                      </InkButton>
+                      <InkButton
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => applyShiftQuickPreset('event')}
+                      >
+                        {t('create.shiftPresetEvent')}
+                      </InkButton>
+                      <InkButton
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => applyShiftQuickPreset('weekly')}
+                      >
+                        {t('create.shiftPresetWeekly')}
+                      </InkButton>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                  <span className="text-[13px] font-medium text-[#17161b]">
+                    {t('create.requiredHeadcountLabel')}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setRequiredHeadcount(n)}
+                        className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium tabular-nums transition-colors ${
+                          requiredHeadcount === n
+                            ? 'bg-[#17161b] text-[#fefffd]'
+                            : 'bg-[#f4f5f2] text-[#5e605c] hover:text-[#17161b]'
+                        }`}
+                      >
+                        {t('create.requiredHeadcountUnit', { count: n })}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      aria-label="-1"
+                      onClick={() => setRequiredHeadcount((c) => Math.max(1, c - 1))}
+                      className="ml-0.5 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-[#f4f5f2] text-[#5e605c] hover:text-[#17161b]"
+                    >
+                      <Minus className="h-3 w-3" strokeWidth={2.2} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="+1"
+                      onClick={() => setRequiredHeadcount((c) => Math.min(50, c + 1))}
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-[#f4f5f2] text-[#5e605c] hover:text-[#17161b]"
+                    >
+                      <Plus className="h-3 w-3" strokeWidth={2.2} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="px-4 py-2.5">
+                  <label
+                    htmlFor="shift-roles"
+                    className="block text-[12.5px] font-medium text-[#17161b]"
+                  >
+                    {t('create.shiftRolesLabel')}
+                  </label>
+                  <input
+                    id="shift-roles"
+                    type="text"
+                    value={shiftRolesText}
+                    onChange={(e) => setShiftRolesText(e.target.value)}
+                    placeholder={t('create.shiftRolesPlaceholder')}
+                    className="mt-1.5 w-full rounded-[12px] bg-[#f4f5f2] px-3 py-1.5 text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Granularity mode selector — 4 modes */}
             <div>
@@ -1361,13 +1751,39 @@ export function CreateEventView({
                   <span className="text-[12.5px] font-medium text-[#5e605c]">
                     {t('create.periodsLabel')}
                   </span>
-                  <div className="inline-flex items-center gap-1.5">
+                  <div className="inline-flex flex-wrap items-center gap-1">
                     <InkButton
                       variant="secondary"
                       size="xs"
                       onClick={() => setPeriods(getDefaultPeriods(locale))}
                     >
                       {t('create.presetPeriodStandard')}
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
+                      onClick={() =>
+                        setPeriods(
+                          (isJa ? SHOP_SHIFT_PERIODS_JA : SHOP_SHIFT_PERIODS_EN).map((p) => ({
+                            ...p,
+                          })),
+                        )
+                      }
+                    >
+                      {t('create.presetPeriodShift')}
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
+                      onClick={() =>
+                        setPeriods(
+                          (isJa ? EVENT_SHIFT_PERIODS_JA : EVENT_SHIFT_PERIODS_EN).map((p) => ({
+                            ...p,
+                          })),
+                        )
+                      }
+                    >
+                      {t('create.presetPeriodEvent')}
                     </InkButton>
                     <InkButton
                       variant="secondary"

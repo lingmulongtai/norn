@@ -1,7 +1,9 @@
 import {
+  Briefcase,
   CalendarCheck2,
   Check,
   ChevronDown,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -11,10 +13,12 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Repeat,
   Shield,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { getCoverPreset, isPhotoCover, resolveRenderableCoverUrl } from '../lib/covers';
@@ -36,6 +40,7 @@ import {
   type GooeySearchItem,
   type InkMenuEntry,
 } from './gooey';
+import type { CreatePresetId } from './CreateEventView';
 import { NornMark } from './NornMark';
 
 export interface MyEventItem {
@@ -47,7 +52,7 @@ export interface MyEventItem {
 interface MyEventsViewProps {
   items: MyEventItem[];
   loading: boolean;
-  onCreateNew: () => void;
+  onCreateNew: (preset?: CreatePresetId) => void;
   onSelectEvent: (id: string, view?: 'answer' | 'results') => void;
   onEditEvent: (id: string) => void;
   onCopyTemplate: (id: string) => void;
@@ -256,10 +261,22 @@ export function MyEventsView({
       {
         id: 'create-new',
         label: t('home.quickNew'),
-        onSelect: onCreateNew,
+        onSelect: () => onCreateNew('schedule'),
+      },
+      {
+        id: 'create-shift-shop',
+        label: t('home.tplShiftShop'),
+        detail: t('home.shiftBadge'),
+        onSelect: () => onCreateNew('shift-shop'),
+      },
+      {
+        id: 'create-shift-event',
+        label: t('home.tplShiftEvent'),
+        detail: t('home.shiftBadge'),
+        onSelect: () => onCreateNew('shift-event'),
       },
     ];
-    for (const { summary } of items.slice(0, 4)) {
+    for (const { summary } of items.slice(0, 3)) {
       list.push({
         id: `ev-${summary.id}`,
         label: summary.title,
@@ -272,6 +289,38 @@ export function MyEventsView({
     }
     return list;
   }, [items, onCreateNew, onSelectEvent, t]);
+
+  const templateCards: {
+    id: CreatePresetId;
+    title: string;
+    desc: string;
+    icon: typeof Briefcase;
+  }[] = [
+    {
+      id: 'shift-shop',
+      title: t('home.tplShiftShop'),
+      desc: t('home.tplShiftShopDesc'),
+      icon: Briefcase,
+    },
+    {
+      id: 'shift-event',
+      title: t('home.tplShiftEvent'),
+      desc: t('home.tplShiftEventDesc'),
+      icon: Users,
+    },
+    {
+      id: 'shift-weekly',
+      title: t('home.tplShiftWeekly'),
+      desc: t('home.tplShiftWeeklyDesc'),
+      icon: Repeat,
+    },
+    {
+      id: 'booking',
+      title: t('home.tplBooking'),
+      desc: t('home.tplBookingDesc'),
+      icon: Clock,
+    },
+  ];
 
   const granularityLabel = (g: ScheduleGranularity): string => {
     if (g === 'time') return t('common.granularity.time');
@@ -332,7 +381,7 @@ export function MyEventsView({
             triggerSize={36}
             cardWidth={276}
           />
-          <InkButton variant="primary" size="md" onClick={onCreateNew}>
+          <InkButton variant="primary" size="md" onClick={() => onCreateNew()}>
             <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
             <span>{t('home.createBtn')}</span>
           </InkButton>
@@ -355,18 +404,43 @@ export function MyEventsView({
             </p>
             <p className="mt-2 text-[12px] text-[#8a8d87]">{t('home.emptyNote')}</p>
             <div className="mt-6 flex justify-center">
-              <InkButton variant="primary" size="lg" onClick={onCreateNew}>
+              <InkButton variant="primary" size="lg" onClick={() => onCreateNew('schedule')}>
                 <Plus className="h-4 w-4" strokeWidth={2.2} />
                 <span>{t('home.emptyCta')}</span>
               </InkButton>
             </div>
           </div>
 
+          {/* Shift & Use-Case Quick Templates */}
+          <section className="mt-6">
+            <h2 className="mb-3 text-[13px] font-semibold tracking-[-0.015em] text-[#5e605c]">
+              {t('home.templatesTitle')}
+            </h2>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {templateCards.map(({ id, title, desc, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onCreateNew(id)}
+                  className="focus-ring flex cursor-pointer flex-col items-start rounded-[20px] border border-[var(--hairline)] bg-[#fefffd] p-3.5 text-left transition-all hover:border-[var(--hairline-strong)] hover:bg-[var(--surface-subtle)]"
+                >
+                  <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-[#f4f5f2] text-[#17161b]">
+                    <Icon className="h-3.5 w-3.5" strokeWidth={1.85} />
+                  </div>
+                  <div className="mt-2.5 text-[12.5px] font-semibold leading-snug text-[#17161b]">
+                    {title}
+                  </div>
+                  <div className="mt-0.5 text-[11px] leading-snug text-[#8a8d87]">{desc}</div>
+                </button>
+              ))}
+            </div>
+          </section>
+
           <LandingGuideAndFaq compact={false} />
         </>
       ) : (
         <>
-          <div className="mb-4">
+          <div className="mb-3">
             <GooeySearchBar
               value={searchQuery}
               onChange={setSearchQuery}
@@ -384,6 +458,21 @@ export function MyEventsView({
               emptyText={t('home.searchEmpty')}
               pillHeight={44}
             />
+          </div>
+
+          {/* Subtle 1-row quick shift/booking templates strip */}
+          <div className="mb-4 flex flex-wrap items-center gap-1.5">
+            {templateCards.map(({ id, title, icon: Icon }) => (
+              <InkButton
+                key={id}
+                variant="secondary"
+                size="xs"
+                onClick={() => onCreateNew(id)}
+              >
+                <Icon className="h-3 w-3" strokeWidth={1.85} />
+                <span>{title}</span>
+              </InkButton>
+            ))}
           </div>
 
           {filteredItems.length === 0 ? (
@@ -463,6 +552,11 @@ export function MyEventsView({
                               ? t('common.role.creator')
                               : t('common.role.participant')}
                           </span>
+                          {summary.pollKind === 'shift' && (
+                            <span className="shrink-0 rounded-full bg-[#17161b] px-2 py-0.5 text-[10px] font-medium text-[#fefffd]">
+                              {t('home.shiftBadge')}
+                            </span>
+                          )}
                         </div>
 
                         {/* Date range & granularity */}

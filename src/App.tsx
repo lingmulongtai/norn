@@ -5,7 +5,7 @@ import {
   GlassSurface,
 } from '@glass-hq/liquid-glass/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CreateEventView } from './components/CreateEventView';
+import { CreateEventView, type CreatePresetId } from './components/CreateEventView';
 import { EventBackgroundLayer } from './components/EventBackgroundLayer';
 import { InkButton } from './components/gooey';
 import { PrivacyPolicyView, TermsView } from './components/LegalPages';
@@ -94,6 +94,7 @@ export function App() {
   const [myItems, setMyItems] = useState<MyEventItem[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [copyTemplate, setCopyTemplate] = useState<PollEvent | null>(null);
+  const [createPreset, setCreatePreset] = useState<CreatePresetId | null>(null);
   const [currentEvent, setCurrentEvent] = useState<PollEvent | null>(null);
   const [draftCoverPreview, setDraftCoverPreview] = useState<string | null>(null);
   const [draftCoverCredit, setDraftCoverCredit] = useState<CoverCredit | null>(null);
@@ -473,6 +474,7 @@ export function App() {
         guardedRun(() => {
           clearDirty();
           setCopyTemplate(null);
+          setCreatePreset(null);
           navigate({ kind: 'home' });
         })
       }
@@ -480,6 +482,7 @@ export function App() {
         guardedRun(() => {
           clearDirty();
           setCopyTemplate(null);
+          setCreatePreset(null);
           navigate({ kind: 'new' });
         })
       }
@@ -527,13 +530,17 @@ export function App() {
             <MyEventsView
               items={myItems}
               loading={listLoading}
-              onCreateNew={() => {
+              onCreateNew={(preset) => {
                 setCopyTemplate(null);
+                setCreatePreset(preset ?? null);
                 navigate({ kind: 'new' });
               }}
               onSelectEvent={(id, view = 'answer') => navigate({ kind: 'poll', id, view })}
               onEditEvent={(id) => navigate({ kind: 'edit', id })}
-              onCopyTemplate={(id) => void handleCopyTemplate(id)}
+              onCopyTemplate={(id) => {
+                setCreatePreset(null);
+                void handleCopyTemplate(id);
+              }}
               onHideEvent={handleHideEvent}
               onDeleteEvent={handleDeleteEvent}
               onCopyUrl={(id) => void handleCopyEventUrl(id)}
@@ -546,7 +553,11 @@ export function App() {
             <CreateEventView
               headerSlot={renderTopBar(true, 'hidden lg:block')}
               initialTemplate={copyTemplate}
-              onClearTemplate={() => setCopyTemplate(null)}
+              initialPreset={createPreset}
+              onClearTemplate={() => {
+                setCopyTemplate(null);
+                setCreatePreset(null);
+              }}
               onCoverPreviewChange={handleCoverPreviewChange}
               onDirtyChange={handleCreateDirty}
               onCreated={(ev, creatorToken) => {
