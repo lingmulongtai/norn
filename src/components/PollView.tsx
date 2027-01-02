@@ -1191,6 +1191,12 @@ export function PollView({
 
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8a8d87] tabular-nums">
                 <span>{granularityText}</span>
+                {event.scheduleKind === 'weekdays' && (
+                  <>
+                    <span>·</span>
+                    <span>{t('create.scheduleWeekdays')}</span>
+                  </>
+                )}
                 {event.deadline && (
                   <>
                     <span>·</span>

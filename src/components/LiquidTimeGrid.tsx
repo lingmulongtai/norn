@@ -867,6 +867,9 @@ export function LiquidTimeGrid({
                     slot.rowIdx < rows - 1 &&
                     Boolean(highlightedSlots?.has(flatSlots[idx + cols]?.key ?? ''));
                   const isDecided = decidedSlotKeys?.has(slot.key);
+                  const isDecidedTop =
+                    isDecided &&
+                    !(slot.rowIdx > 0 && decidedSlotKeys?.has(flatSlots[idx - cols]?.key ?? ''));
                   const full = isSlotFull(slot.key);
 
                   return (
@@ -915,7 +918,7 @@ export function LiquidTimeGrid({
                         />
                       )}
 
-                      {isDecided && (
+                      {isDecidedTop && (
                         <span
                           aria-hidden="true"
                           className={`pointer-events-none absolute top-1 right-1.5 h-1.5 w-1.5 rounded-full ${

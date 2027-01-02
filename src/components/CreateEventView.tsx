@@ -1141,7 +1141,9 @@ export function CreateEventView({
                     ? t('create.captionDeadline')
                     : leftTab === 'preview'
                       ? t('create.captionPreview')
-                      : t('create.captionDates')}
+                      : scheduleKind === 'weekdays'
+                        ? t('create.weekdaysHint')
+                        : t('create.captionDates')}
                 </span>
               )}
               {selectedDates.length > 0 && (granularity === 'time' || granularity === 'period') && (

@@ -405,10 +405,12 @@ export function GooeyMorphCard({
     };
   }, [open]);
 
+  const hasDisplayClass = /\b(hidden|block|flex|inline-flex|grid|inline-block)\b/.test(className);
+
   return (
     <div
       ref={rootRef}
-      className={`relative inline-block shrink-0 ${open ? 'z-40' : 'z-10'} ${className}`}
+      className={`relative ${hasDisplayClass ? '' : 'inline-block'} shrink-0 ${open ? 'z-40' : 'z-10'} ${className}`}
       style={{ width: `${triggerSize}px`, height: `${triggerSize}px` }}
     >
       {/* Morphing SVG Silhouette Overlay (anchored to trigger without shifting layout) */}

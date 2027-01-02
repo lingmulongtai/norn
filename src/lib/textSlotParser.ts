@@ -118,6 +118,7 @@ export function parseTextToCustomSlots(
 
     let start: string | undefined;
     let end: string | undefined;
+    let openRange = false;
 
     // Match time range: "19:00-21:00", "19:00〜21:30", "19時〜21時半", "19:00~"
     const rangeMatch = rest.match(
@@ -129,6 +130,8 @@ export function parseTextToCustomSlots(
       if (rangeMatch[5]) {
         const eMin = rangeMatch[6] ?? rangeMatch[7] ?? (rangeMatch[8] ? '30' : '00');
         end = normalizeTimeToken(rangeMatch[5], eMin);
+      } else {
+        openRange = true;
       }
       rest =
         rest.slice(0, rangeMatch.index) +
@@ -146,13 +149,20 @@ export function parseTextToCustomSlots(
       }
     }
 
+    if (start && !end) {
+      const [sh, sm] = start.split(':').map(Number);
+      const addMins = openRange ? 120 : 60;
+      const totalEnd = Math.min(24 * 60, sh * 60 + sm + addMins);
+      end = `${pad2(Math.floor(totalEnd / 60))}:${pad2(totalEnd % 60)}`;
+    }
+
     const label = rest.replace(/\s+/g, ' ').trim().slice(0, 32) || undefined;
 
     parsed.push({
       id: makeSlotId(idx),
       date: iso,
       start: start ?? defaults.start,
-      end: end ?? (start ? undefined : defaults.end),
+      end: end ?? defaults.end,
       label,
     });
   }
