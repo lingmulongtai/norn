@@ -12,6 +12,7 @@ interface CustomSlotsGridProps {
   marks: Record<string, Availability>;
   brush: Availability;
   allowMaybe: boolean;
+  allowPreferred?: boolean;
   onChangeMarks?: (next: Record<string, Availability>) => void;
   statusText: string;
   actionLabel?: string;
@@ -20,6 +21,10 @@ interface CustomSlotsGridProps {
   aggregates?: Map<string, SlotAggregate>;
   totalRespondents?: number;
   heatmapFilter?: HeatmapFilter;
+  showLiveOverlap?: boolean;
+  maxVotesPerSlot?: number | null;
+  slotVoteCounts?: Map<string, number>;
+  singleChoice?: boolean;
   focusedRespondentMarks?: Record<string, Availability> | null;
   inspectedSlot?: string | null;
   onInspectSlot?: (key: string | null) => void;
@@ -38,6 +43,7 @@ export function CustomSlotsGrid({
   marks,
   brush,
   allowMaybe,
+  allowPreferred = false,
   onChangeMarks,
   statusText,
   actionLabel,
@@ -46,6 +52,10 @@ export function CustomSlotsGrid({
   aggregates,
   totalRespondents = 0,
   heatmapFilter = 'all',
+  showLiveOverlap = false,
+  maxVotesPerSlot = null,
+  slotVoteCounts,
+  singleChoice = false,
   focusedRespondentMarks,
   inspectedSlot,
   onInspectSlot,
@@ -63,14 +73,28 @@ export function CustomSlotsGrid({
     ? Math.max(0, ...Array.from(aggregates.values()).map((a) => a.okCount))
     : 0;
 
+  const isSlotFull = (key: string): boolean => {
+    if (mode !== 'answer' || !maxVotesPerSlot || maxVotesPerSlot <= 0) return false;
+    const mine = marks[key];
+    if (mine === 'ok' || mine === 'preferred') return false;
+    return (slotVoteCounts?.get(key) ?? 0) >= maxVotesPerSlot;
+  };
+
+  const resolveEffective = (): Availability => {
+    if (brush === 'maybe' && !allowMaybe) return 'ok';
+    if (brush === 'preferred' && !allowPreferred) return 'ok';
+    return brush;
+  };
+
   const toggleSlot = (key: string, forceValue?: Availability | null) => {
     if (mode !== 'answer' || readOnly || !onChangeMarks) return;
-    const effective = allowMaybe ? brush : 'ok';
-    const next = { ...marks };
+    if (isSlotFull(key) && forceValue !== null && forceValue !== 'maybe') return;
+    const effective = resolveEffective();
+    const next = singleChoice ? {} : { ...marks };
     if (forceValue !== undefined) {
       if (forceValue === null) delete next[key];
       else next[key] = forceValue;
-    } else if (next[key] === effective) {
+    } else if (marks[key] === effective) {
       delete next[key];
     } else {
       next[key] = effective;
@@ -79,10 +103,13 @@ export function CustomSlotsGrid({
   };
 
   const selectAll = () => {
-    if (mode !== 'answer' || readOnly || !onChangeMarks) return;
-    const effective = allowMaybe ? brush : 'ok';
+    if (mode !== 'answer' || readOnly || !onChangeMarks || singleChoice) return;
+    const effective = resolveEffective();
     const next: Record<string, Availability> = {};
-    for (const s of slots) next[makeSlotKey('custom', s.date, s.id)] = effective;
+    for (const s of slots) {
+      const k = makeSlotKey('custom', s.date, s.id);
+      if (!isSlotFull(k)) next[k] = effective;
+    }
     onChangeMarks(next);
   };
 
@@ -103,7 +130,7 @@ export function CustomSlotsGrid({
             <span className="whitespace-nowrap text-[12px] text-[#5e605c] tabular-nums sm:text-[13.5px]">
               {statusText}
             </span>
-            {mode === 'answer' && !readOnly && slots.length > 1 && (
+            {mode === 'answer' && !readOnly && !singleChoice && slots.length > 1 && (
               <InkButton variant="secondary" size="xs" onClick={selectAll}>
                 {t('custom.selectAll')}
               </InkButton>
@@ -137,6 +164,12 @@ export function CustomSlotsGrid({
               );
               const activeMarks = focusedRespondentMarks ?? marks;
               const markVal = activeMarks[key];
+              const isOkOrPref = markVal === 'ok' || markVal === 'preferred';
+              const full = isSlotFull(key);
+              const capUsed =
+                mode === 'answer' && maxVotesPerSlot
+                  ? (slotVoteCounts?.get(key) ?? 0) + (isOkOrPref ? 1 : 0)
+                  : 0;
               const busyEvents = mode === 'answer' ? busyMap?.get(key) : undefined;
               const isDecided = decidedSlot === key;
               const isInspected = mode === 'heatmap' && inspectedSlot === key;
@@ -171,7 +204,7 @@ export function CustomSlotsGrid({
                   onClick={() => {
                     if (mode === 'heatmap') {
                       onInspectSlot?.(inspectedSlot === key ? null : key);
-                    } else if (!readOnly) {
+                    } else if (!readOnly && !full) {
                       toggleSlot(key);
                     }
                   }}
@@ -181,16 +214,16 @@ export function CustomSlotsGrid({
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       if (mode === 'heatmap') onInspectSlot?.(inspectedSlot === key ? null : key);
-                      else if (!readOnly) toggleSlot(key);
+                      else if (!readOnly && !full) toggleSlot(key);
                     }
                   }}
                   className={`focus-ring relative overflow-hidden rounded-2xl border px-3.5 py-3 transition-all ${
-                    mode === 'answer' && !readOnly ? 'cursor-pointer' : 'cursor-pointer'
+                    mode === 'answer' && (readOnly || full) ? 'cursor-default opacity-60' : 'cursor-pointer'
                   } ${
                     dimmed ? 'opacity-35' : 'opacity-100'
                   } ${
                     mode === 'answer' || focusedRespondentMarks
-                      ? markVal === 'ok'
+                      ? isOkOrPref
                         ? 'border-transparent bg-[var(--ink)] text-[var(--ink-inverse)]'
                         : markVal === 'maybe'
                           ? 'border-transparent bg-[var(--maybe-liquid)] text-[var(--ink)]'
@@ -206,10 +239,35 @@ export function CustomSlotsGrid({
                         <span className="text-[14px] font-medium tabular-nums">
                           {label}
                         </span>
+                        {mode === 'answer' && showLiveOverlap && agg && agg.totalAvailable > 0 && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium tabular-nums ${
+                              isOkOrPref
+                                ? 'bg-white/15 text-[var(--ink-inverse)]'
+                                : 'bg-[var(--surface-chip)] text-[var(--ink-secondary)]'
+                            }`}
+                          >
+                            ○ {agg.okCount}
+                            {agg.maybeCount > 0 ? ` · △ ${agg.maybeCount}` : ''}
+                          </span>
+                        )}
+                        {mode === 'answer' && maxVotesPerSlot && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium tabular-nums ${
+                              full
+                                ? 'bg-[#cf3e36]/12 text-[#b8322a]'
+                                : isOkOrPref
+                                  ? 'bg-white/15 text-[var(--ink-inverse)]'
+                                  : 'bg-[var(--surface-chip)] text-[var(--ink-secondary)]'
+                            }`}
+                          >
+                            {full ? t('poll.slotFull') : `${capUsed}/${maxVotesPerSlot}`}
+                          </span>
+                        )}
                         {isDecided && (
                           <span
                             className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-                              markVal === 'ok' && (mode === 'answer' || focusedRespondentMarks)
+                              isOkOrPref && (mode === 'answer' || focusedRespondentMarks)
                                 ? 'bg-[#fefffd] text-[#17161b]'
                                 : 'bg-[#17161b] text-[#fefffd]'
                             }`}
@@ -222,7 +280,7 @@ export function CustomSlotsGrid({
                       {busyEvents && (
                         <div
                           className={`mt-1 flex items-center gap-1.5 text-[11px] ${
-                            markVal === 'ok' ? 'text-[#f2b8a2]' : 'text-[#9b4d31]'
+                            isOkOrPref ? 'text-[#f2b8a2]' : 'text-[#9b4d31]'
                           }`}
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-[#b85d3b]" />
@@ -238,10 +296,27 @@ export function CustomSlotsGrid({
                         className="flex shrink-0 items-center gap-1.5"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {allowPreferred && (
+                          <button
+                            type="button"
+                            disabled={full}
+                            onClick={() =>
+                              toggleSlot(key, markVal === 'preferred' ? null : 'preferred')
+                            }
+                            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                              markVal === 'preferred'
+                                ? 'bg-[var(--ink-inverse)] text-[var(--ink)]'
+                                : 'bg-[var(--card-bg)] text-[var(--ink)] ring-1 ring-[var(--hairline-strong)] hover:bg-[var(--ink)] hover:text-[var(--ink-inverse)]'
+                            }`}
+                          >
+                            ◎
+                          </button>
+                        )}
                         <button
                           type="button"
+                          disabled={full}
                           onClick={() => toggleSlot(key, markVal === 'ok' ? null : 'ok')}
-                          className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[13px] font-semibold transition-colors ${
+                          className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                             markVal === 'ok'
                               ? 'bg-[var(--ink-inverse)] text-[var(--ink)]'
                               : 'bg-[var(--card-bg)] text-[var(--ink)] ring-1 ring-[var(--hairline-strong)] hover:bg-[var(--ink)] hover:text-[var(--ink-inverse)]'
@@ -267,10 +342,21 @@ export function CustomSlotsGrid({
                       </div>
                     ) : focusedRespondentMarks ? (
                       <span className="shrink-0 text-[13px] font-semibold">
-                        {markVal === 'ok' ? '○' : markVal === 'maybe' ? '△' : '×'}
+                        {markVal === 'preferred'
+                          ? '◎'
+                          : markVal === 'ok'
+                            ? '○'
+                            : markVal === 'maybe'
+                              ? '△'
+                              : '×'}
                       </span>
                     ) : (
                       <div className="shrink-0 text-right tabular-nums">
+                        {(agg?.preferredCount ?? 0) > 0 && (
+                          <span className="mr-1.5 text-[12px] font-semibold text-[#17161b]">
+                            ◎ {agg?.preferredCount}
+                          </span>
+                        )}
                         <span className="text-[13.5px] font-semibold text-[#17161b]">
                           ○ {agg?.okCount ?? 0}
                         </span>

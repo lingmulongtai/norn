@@ -32,6 +32,7 @@ interface LiquidCalendarProps {
   marks: Record<string, Availability>;
   brush?: Availability;
   allowMaybe?: boolean;
+  allowPreferred?: boolean;
   onChangeMarks?: (next: Record<string, Availability>) => void;
   statusText: string;
   actionLabel?: string;
@@ -40,6 +41,12 @@ interface LiquidCalendarProps {
   aggregates?: Map<string, SlotAggregate>;
   totalRespondents?: number;
   heatmapFilter?: HeatmapFilter;
+  /** When true in answer mode, render faint group overlap density beneath user's own marks */
+  showLiveOverlap?: boolean;
+  /** Optional per-slot capacity cap & existing other-user counts */
+  maxVotesPerSlot?: number | null;
+  slotVoteCounts?: Map<string, number>;
+  singleChoice?: boolean;
   focusedRespondentMarks?: Record<string, Availability> | null;
   inspectedSlot?: string | null;
   onInspectSlot?: (key: string | null) => void;
@@ -64,6 +71,7 @@ export function LiquidCalendar({
   marks,
   brush = 'ok',
   allowMaybe = true,
+  allowPreferred = false,
   onChangeMarks,
   statusText,
   actionLabel,
@@ -72,6 +80,10 @@ export function LiquidCalendar({
   aggregates,
   totalRespondents = 0,
   heatmapFilter = 'all',
+  showLiveOverlap = false,
+  maxVotesPerSlot = null,
+  slotVoteCounts,
+  singleChoice = false,
   focusedRespondentMarks,
   inspectedSlot,
   onInspectSlot,
@@ -114,16 +126,28 @@ export function LiquidCalendar({
 
   const { cells, rows } = useMemo(() => buildMonthGrid(month), [month]);
 
+  const isSlotFull = useCallback(
+    (iso: string): boolean => {
+      if (mode !== 'answer' || !maxVotesPerSlot || maxVotesPerSlot <= 0) return false;
+      const used = slotVoteCounts?.get(iso) ?? 0;
+      const mine = marks[iso];
+      if (mine === 'ok' || mine === 'preferred') return false;
+      return used >= maxVotesPerSlot;
+    },
+    [mode, maxVotesPerSlot, slotVoteCounts, marks],
+  );
+
   const isSelectable = useCallback(
     (cell: CalendarCell): boolean => {
       if (readOnly && mode === 'answer') return false;
       if (!cell.inCurrentMonth) return false;
       if (allowedDates && allowedDates.size > 0 && mode !== 'create') {
-        return allowedDates.has(cell.iso);
+        if (!allowedDates.has(cell.iso)) return false;
       }
+      if (isSlotFull(cell.iso)) return false;
       return true;
     },
-    [allowedDates, mode, readOnly],
+    [allowedDates, mode, readOnly, isSlotFull],
   );
 
   const maxOkCount = useMemo(() => {
@@ -156,11 +180,57 @@ export function LiquidCalendar({
     for (const cell of cells) {
       if (useSingleMarks) {
         const val = cell.inCurrentMonth ? activeMarks[cell.iso] : undefined;
-        const isOk = val === 'ok';
+        const isPreferred = val === 'preferred';
+        const isOk = val === 'ok' || isPreferred;
         const isMaybe = val === 'maybe';
-        targets.push({ l0: 0, l1: isMaybe ? 1 : 0, l2: 0, l3: isOk ? 1 : 0 });
-        darkFlags.push(isOk);
-        meta.push({ subLabel: isMaybe ? '△' : null });
+        const agg =
+          mode === 'answer' && !focusedRespondentMarks && showLiveOverlap && cell.inCurrentMonth
+            ? aggregates?.get(cell.iso)
+            : undefined;
+        const full = cell.inCurrentMonth && isSlotFull(cell.iso);
+        const capUsed =
+          mode === 'answer' && maxVotesPerSlot && cell.inCurrentMonth
+            ? (slotVoteCounts?.get(cell.iso) ?? 0) + (isOk ? 1 : 0)
+            : 0;
+
+        if (isOk) {
+          targets.push({ l0: 0, l1: 0, l2: 0, l3: 1 });
+          darkFlags.push(true);
+          const sub = isPreferred
+            ? '◎'
+            : maxVotesPerSlot
+              ? `${capUsed}/${maxVotesPerSlot}`
+              : agg && agg.totalAvailable > 0
+                ? `${agg.okCount}`
+                : null;
+          meta.push({ subLabel: sub });
+        } else if (isMaybe) {
+          targets.push({ l0: 0, l1: 1, l2: 0, l3: 0 });
+          darkFlags.push(false);
+          meta.push({ subLabel: '△' });
+        } else if (agg && agg.totalAvailable > 0 && totalRespondents > 0 && !full) {
+          targets.push({
+            l0: 1,
+            l1: agg.ratio >= 0.5 ? 1 : 0,
+            l2: 0,
+            l3: 0,
+          });
+          darkFlags.push(false);
+          meta.push({
+            subLabel: maxVotesPerSlot
+              ? `${slotVoteCounts?.get(cell.iso) ?? 0}/${maxVotesPerSlot}`
+              : `${agg.okCount}`,
+          });
+        } else {
+          targets.push({ l0: 0, l1: 0, l2: 0, l3: 0 });
+          darkFlags.push(false);
+          const sub = full
+            ? t('poll.slotFull')
+            : mode === 'answer' && maxVotesPerSlot && (slotVoteCounts?.get(cell.iso) ?? 0) > 0
+              ? `${slotVoteCounts?.get(cell.iso) ?? 0}/${maxVotesPerSlot}`
+              : null;
+          meta.push({ subLabel: sub });
+        }
       } else {
         const agg = cell.inCurrentMonth ? aggregates?.get(cell.iso) : undefined;
         if (!agg || agg.totalAvailable === 0 || totalRespondents === 0) {
@@ -210,7 +280,11 @@ export function LiquidCalendar({
           l3: tier >= 4 ? 1 : 0,
         });
         darkFlags.push(tier >= 3);
-        const sub = agg.maybeCount > 0 ? `${agg.okCount}+${agg.maybeCount}` : `${agg.okCount}`;
+        const prefPrefix = agg.preferredCount > 0 ? '◎' : '';
+        const sub =
+          agg.maybeCount > 0
+            ? `${prefPrefix}${agg.okCount}+${agg.maybeCount}`
+            : `${prefPrefix}${agg.okCount}`;
         meta.push({ subLabel: sub });
       }
     }
@@ -226,6 +300,11 @@ export function LiquidCalendar({
     heatmapFilter,
     maxOkCount,
     maxTotalCount,
+    showLiveOverlap,
+    maxVotesPerSlot,
+    slotVoteCounts,
+    isSlotFull,
+    t,
   ]);
 
   const applyPaintToCell = useCallback(
@@ -280,22 +359,29 @@ export function LiquidCalendar({
     if (!isSelectable(cell) || !onChangeMarks) return;
     e.preventDefault();
 
-    const effectiveBrush: Availability =
-      mode === 'create'
-        ? 'ok'
-        : allowMaybe && (e.shiftKey || e.button === 2)
-          ? 'maybe'
-          : allowMaybe
-            ? brush
-            : 'ok';
+    const resolveBrush = (shiftOrRight: boolean): Availability => {
+      if (mode === 'create') return 'ok';
+      if (allowMaybe && shiftOrRight) return 'maybe';
+      if (brush === 'maybe' && !allowMaybe) return 'ok';
+      if (brush === 'preferred' && !allowPreferred) return 'ok';
+      return brush;
+    };
+
+    const effectiveBrush = resolveBrush(e.shiftKey || e.button === 2);
 
     const current = marks[cell.iso];
     const paintValue: Availability | null =
       current === effectiveBrush ? null : effectiveBrush;
 
-    const next = { ...marks };
+    const next = singleChoice && mode === 'answer' ? {} : { ...marks };
     if (paintValue === null) delete next[cell.iso];
     else next[cell.iso] = paintValue;
+
+    setHoveredIndex(idx);
+    updatePointerPos(e.clientX, e.clientY, true);
+    onChangeMarks(next);
+
+    if (singleChoice && mode === 'answer') return;
 
     dragRef.current = {
       active: true,
@@ -303,10 +389,6 @@ export function LiquidCalendar({
       visited: new Set([cell.iso]),
       workingMarks: next,
     };
-
-    setHoveredIndex(idx);
-    updatePointerPos(e.clientX, e.clientY, true);
-    onChangeMarks(next);
 
     const onWinPointerUp = () => {
       dragRef.current.active = false;
@@ -544,9 +626,15 @@ export function LiquidCalendar({
                       e.preventDefault();
                       if (!selectable || !onChangeMarks) return;
                       const effectiveBrush: Availability =
-                        mode === 'create' ? 'ok' : allowMaybe ? brush : 'ok';
-                      const next = { ...marks };
-                      if (next[cell.iso] === effectiveBrush) delete next[cell.iso];
+                        mode === 'create'
+                          ? 'ok'
+                          : brush === 'maybe' && !allowMaybe
+                            ? 'ok'
+                            : brush === 'preferred' && !allowPreferred
+                              ? 'ok'
+                              : brush;
+                      const next = singleChoice && mode === 'answer' ? {} : { ...marks };
+                      if (marks[cell.iso] === effectiveBrush) delete next[cell.iso];
                       else next[cell.iso] = effectiveBrush;
                       onChangeMarks(next);
                     }

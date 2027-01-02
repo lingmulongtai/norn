@@ -30,6 +30,7 @@ interface LiquidTimeGridProps {
   marks: Record<string, Availability>;
   brush: Availability;
   allowMaybe: boolean;
+  allowPreferred?: boolean;
   onChangeMarks?: (next: Record<string, Availability>) => void;
   statusText: string;
   actionLabel?: string;
@@ -38,6 +39,14 @@ interface LiquidTimeGridProps {
   aggregates?: Map<string, SlotAggregate>;
   totalRespondents?: number;
   heatmapFilter?: HeatmapFilter;
+  /** When true in answer mode, render faint group overlap density beneath user's own marks */
+  showLiveOverlap?: boolean;
+  /** When set in heatmap mode, highlight only slots belonging to contiguous qualifying duration windows */
+  durationScores?: Map<string, number> | null;
+  /** Optional per-slot capacity cap & existing other-user counts */
+  maxVotesPerSlot?: number | null;
+  slotVoteCounts?: Map<string, number>;
+  singleChoice?: boolean;
   focusedRespondentMarks?: Record<string, Availability> | null;
   highlightedSlots?: Set<string> | null;
   onInspectSlot?: (key: string | null) => void;
@@ -66,6 +75,7 @@ export function LiquidTimeGrid({
   marks,
   brush,
   allowMaybe,
+  allowPreferred = false,
   onChangeMarks,
   statusText,
   actionLabel,
@@ -74,6 +84,11 @@ export function LiquidTimeGrid({
   aggregates,
   totalRespondents = 0,
   heatmapFilter = 'all',
+  showLiveOverlap = false,
+  durationScores = null,
+  maxVotesPerSlot = null,
+  slotVoteCounts,
+  singleChoice = false,
   focusedRespondentMarks,
   highlightedSlots,
   onInspectSlot,
@@ -161,6 +176,27 @@ export function LiquidTimeGrid({
     return best;
   }, [aggregates]);
 
+  const isSlotFull = useCallback(
+    (slotKey: string): boolean => {
+      if (mode !== 'answer' || !maxVotesPerSlot || maxVotesPerSlot <= 0) return false;
+      const used = slotVoteCounts?.get(slotKey) ?? 0;
+      const mine = marks[slotKey];
+      if (mine === 'ok' || mine === 'preferred') return false;
+      return used >= maxVotesPerSlot;
+    },
+    [mode, maxVotesPerSlot, slotVoteCounts, marks],
+  );
+
+  const resolveBrush = useCallback(
+    (shiftOrRight = false): Availability => {
+      if (allowMaybe && shiftOrRight) return 'maybe';
+      if (brush === 'maybe' && !allowMaybe) return 'ok';
+      if (brush === 'preferred' && !allowPreferred) return 'ok';
+      return brush;
+    },
+    [allowMaybe, allowPreferred, brush],
+  );
+
   const { liquidTargets, darkTextFlags, cellLabels } = useMemo(() => {
     const targets: CellLiquidTarget[] = [];
     const darkFlags: boolean[] = [];
@@ -168,18 +204,83 @@ export function LiquidTimeGrid({
 
     const useSingleMarks = mode === 'answer' || Boolean(focusedRespondentMarks);
     const activeMarks = focusedRespondentMarks ?? marks;
+    const compactStep = granularity === 'time' && timeConfig.stepMinutes === 15;
 
     for (const slot of flatSlots) {
       if (useSingleMarks) {
         const val = activeMarks[slot.key];
-        const isOk = val === 'ok';
+        const isPreferred = val === 'preferred';
+        const isOk = val === 'ok' || isPreferred;
         const isMaybe = val === 'maybe';
-        targets.push({ l0: 0, l1: isMaybe ? 1 : 0, l2: 0, l3: isOk ? 1 : 0 });
-        darkFlags.push(isOk);
-        labels.push(isMaybe ? '△' : isOk && granularity === 'period' ? '○' : null);
+        const agg =
+          mode === 'answer' && !focusedRespondentMarks && showLiveOverlap
+            ? aggregates?.get(slot.key)
+            : undefined;
+        const full = isSlotFull(slot.key);
+        const capUsed =
+          mode === 'answer' && maxVotesPerSlot
+            ? (slotVoteCounts?.get(slot.key) ?? 0) + (isOk ? 1 : 0)
+            : 0;
+
+        if (isOk) {
+          targets.push({ l0: 0, l1: 0, l2: 0, l3: 1 });
+          darkFlags.push(true);
+          labels.push(
+            isPreferred
+              ? '◎'
+              : maxVotesPerSlot && !compactStep
+                ? `${capUsed}/${maxVotesPerSlot}`
+                : granularity === 'period'
+                  ? '○'
+                  : agg && agg.totalAvailable > 0 && !compactStep
+                    ? `${agg.okCount}`
+                    : null,
+          );
+        } else if (isMaybe) {
+          targets.push({ l0: 0, l1: 1, l2: 0, l3: 0 });
+          darkFlags.push(false);
+          labels.push('△');
+        } else if (agg && agg.totalAvailable > 0 && totalRespondents > 0 && !full) {
+          targets.push({
+            l0: 1,
+            l1: agg.ratio >= 0.5 ? 1 : 0,
+            l2: 0,
+            l3: 0,
+          });
+          darkFlags.push(false);
+          labels.push(
+            compactStep
+              ? null
+              : maxVotesPerSlot
+                ? `${slotVoteCounts?.get(slot.key) ?? 0}/${maxVotesPerSlot}`
+                : `${agg.okCount}`,
+          );
+        } else {
+          targets.push({ l0: 0, l1: 0, l2: 0, l3: 0 });
+          darkFlags.push(false);
+          labels.push(
+            full
+              ? compactStep
+                ? '×'
+                : t('poll.slotFull')
+              : mode === 'answer' &&
+                  maxVotesPerSlot &&
+                  !compactStep &&
+                  (slotVoteCounts?.get(slot.key) ?? 0) > 0
+                ? `${slotVoteCounts?.get(slot.key) ?? 0}/${maxVotesPerSlot}`
+                : null,
+          );
+        }
       } else {
         const agg = aggregates?.get(slot.key);
         if (!agg || agg.totalAvailable === 0 || totalRespondents === 0) {
+          targets.push({ l0: 0, l1: 0, l2: 0, l3: 0 });
+          darkFlags.push(false);
+          labels.push(null);
+          continue;
+        }
+
+        if (durationScores && !durationScores.has(slot.key)) {
           targets.push({ l0: 0, l1: 0, l2: 0, l3: 0 });
           darkFlags.push(false);
           labels.push(null);
@@ -226,8 +327,13 @@ export function LiquidTimeGrid({
           l3: tier >= 4 ? 1 : 0,
         });
         darkFlags.push(tier >= 3);
+        const prefPrefix = agg.preferredCount > 0 && !compactStep ? '◎' : '';
         labels.push(
-          agg.maybeCount > 0 ? `${agg.okCount}+${agg.maybeCount}` : `${agg.okCount}`,
+          compactStep && tier < 3
+            ? null
+            : agg.maybeCount > 0
+              ? `${prefPrefix}${agg.okCount}+${agg.maybeCount}`
+              : `${prefPrefix}${agg.okCount}`,
         );
       }
     }
@@ -239,16 +345,24 @@ export function LiquidTimeGrid({
     marks,
     focusedRespondentMarks,
     granularity,
+    timeConfig.stepMinutes,
     aggregates,
     totalRespondents,
     heatmapFilter,
     maxOkCount,
     maxTotalCount,
+    showLiveOverlap,
+    durationScores,
+    maxVotesPerSlot,
+    slotVoteCounts,
+    isSlotFull,
+    t,
   ]);
 
   const applyPaint = useCallback(
     (slotKey: string) => {
-      if (!onChangeMarks || readOnly) return;
+      if (!onChangeMarks || readOnly || singleChoice) return;
+      if (isSlotFull(slotKey)) return;
       const d = dragRef.current;
       if (d.visited.has(slotKey)) return;
       d.visited.add(slotKey);
@@ -259,7 +373,7 @@ export function LiquidTimeGrid({
       d.workingMarks = next;
       onChangeMarks(next);
     },
-    [onChangeMarks, readOnly],
+    [onChangeMarks, readOnly, singleChoice, isSlotFull],
   );
 
   const updatePointerPos = useCallback((clientX: number, clientY: number, active: boolean) => {
@@ -286,26 +400,21 @@ export function LiquidTimeGrid({
       return;
     }
 
-    if (readOnly || !onChangeMarks) return;
+    if (readOnly || !onChangeMarks || isSlotFull(slotKey)) return;
 
     // Allow smooth touch drag-painting when touchMode === 'paint' (otherwise preserve native 2-axis scroll)
-    const allowDrag = e.pointerType !== 'touch' || touchMode === 'paint';
+    const allowDrag = !singleChoice && (e.pointerType !== 'touch' || touchMode === 'paint');
     if (allowDrag) {
       e.preventDefault();
     }
 
-    const effectiveBrush: Availability =
-      allowMaybe && (e.shiftKey || e.button === 2)
-        ? 'maybe'
-        : allowMaybe
-          ? brush
-          : 'ok';
+    const effectiveBrush = resolveBrush(e.shiftKey || e.button === 2);
 
     const current = marks[slotKey];
     const paintValue: Availability | null =
       current === effectiveBrush ? null : effectiveBrush;
 
-    const next = { ...marks };
+    const next = singleChoice ? {} : { ...marks };
     if (paintValue === null) delete next[slotKey];
     else next[slotKey] = paintValue;
 
@@ -388,9 +497,11 @@ export function LiquidTimeGrid({
   const rowHeightClass =
     granularity === 'period'
       ? 'h-[62px] sm:h-[68px]'
-      : rows > 14
-        ? 'h-[32px] sm:h-[34px]'
-        : 'h-[38px] sm:h-[42px]';
+      : timeConfig.stepMinutes === 15
+        ? 'h-[22px] sm:h-[24px]'
+        : rows > 14
+          ? 'h-[32px] sm:h-[34px]'
+          : 'h-[38px] sm:h-[42px]';
 
   const axisWidthClass =
     granularity === 'period' ? 'w-[74px] sm:w-[86px]' : 'w-[48px] sm:w-[56px]';
@@ -401,9 +512,12 @@ export function LiquidTimeGrid({
 
   const toggleColumn = useCallback(
     (date: string) => {
-      if (mode !== 'answer' || readOnly || !onChangeMarks) return;
-      const effectiveBrush: Availability = allowMaybe ? brush : 'ok';
-      const keys = timeRows.map((tr) => makeSlotKey(granularity, date, tr.id));
+      if (mode !== 'answer' || readOnly || !onChangeMarks || singleChoice) return;
+      const effectiveBrush = resolveBrush(false);
+      const keys = timeRows
+        .map((tr) => makeSlotKey(granularity, date, tr.id))
+        .filter((k) => !isSlotFull(k));
+      if (keys.length === 0) return;
       const allMarked = keys.every((k) => marks[k] === effectiveBrush);
       const next = { ...marks };
       for (const k of keys) {
@@ -412,14 +526,17 @@ export function LiquidTimeGrid({
       }
       onChangeMarks(next);
     },
-    [mode, readOnly, onChangeMarks, allowMaybe, brush, timeRows, granularity, marks],
+    [mode, readOnly, onChangeMarks, singleChoice, resolveBrush, timeRows, granularity, isSlotFull, marks],
   );
 
   const toggleRow = useCallback(
     (rowId: string) => {
-      if (mode !== 'answer' || readOnly || !onChangeMarks) return;
-      const effectiveBrush: Availability = allowMaybe ? brush : 'ok';
-      const keys = candidateDates.map((d) => makeSlotKey(granularity, d, rowId));
+      if (mode !== 'answer' || readOnly || !onChangeMarks || singleChoice) return;
+      const effectiveBrush = resolveBrush(false);
+      const keys = candidateDates
+        .map((d) => makeSlotKey(granularity, d, rowId))
+        .filter((k) => !isSlotFull(k));
+      if (keys.length === 0) return;
       const allMarked = keys.every((k) => marks[k] === effectiveBrush);
       const next = { ...marks };
       for (const k of keys) {
@@ -428,7 +545,7 @@ export function LiquidTimeGrid({
       }
       onChangeMarks(next);
     },
-    [mode, readOnly, onChangeMarks, allowMaybe, brush, candidateDates, granularity, marks],
+    [mode, readOnly, onChangeMarks, singleChoice, resolveBrush, candidateDates, granularity, isSlotFull, marks],
   );
 
   const refDateForTz = candidateDates[0] ?? todayIso;
@@ -530,7 +647,7 @@ export function LiquidTimeGrid({
                 {candidateDates.map((iso) => {
                   const { md, dow } = formatColDateHeader(iso, locale);
                   const isToday = iso === todayIso;
-                  const canBulk = mode === 'answer' && !readOnly;
+                  const canBulk = mode === 'answer' && !readOnly && !singleChoice;
                   return (
                     <button
                       key={iso}
@@ -564,8 +681,12 @@ export function LiquidTimeGrid({
                 className={`sticky left-0 z-20 flex shrink-0 flex-col bg-[#fefffd] pr-2.5 sm:pr-3 ${axisWidthClass}`}
               >
                 {timeRows.map((tr) => {
-                  const canBulk = mode === 'answer' && !readOnly;
+                  const canBulk = mode === 'answer' && !readOnly && !singleChoice;
                   const disp = formatRowLabelForTz(tr);
+                  const isQuarterOnly =
+                    granularity === 'time' &&
+                    timeConfig.stepMinutes === 15 &&
+                    (tr.id.endsWith(':15') || tr.id.endsWith(':45'));
                   return (
                     <button
                       key={tr.id}
@@ -577,18 +698,24 @@ export function LiquidTimeGrid({
                         canBulk ? 'cursor-pointer hover:bg-[var(--surface-chip)]' : 'cursor-default'
                       }`}
                     >
-                      <span
-                        className={`leading-tight tabular-nums ${
-                          granularity === 'period'
-                            ? 'text-[12px] font-medium text-[#17161b] sm:text-[13px]'
-                            : tr.id.endsWith(':00')
-                              ? 'text-[11px] font-medium text-[#5e605c] sm:text-[12px]'
-                              : 'text-[10px] text-[#8a8d87]'
-                        }`}
-                      >
-                        {disp.label}
-                      </span>
-                      {disp.subLabel && (
+                      {isQuarterOnly ? (
+                        <span className="text-[8.5px] leading-none text-[#c1c5be] tabular-nums">
+                          ·
+                        </span>
+                      ) : (
+                        <span
+                          className={`leading-tight tabular-nums ${
+                            granularity === 'period'
+                              ? 'text-[12px] font-medium text-[#17161b] sm:text-[13px]'
+                              : tr.id.endsWith(':00')
+                                ? 'text-[11px] font-medium text-[#5e605c] sm:text-[12px]'
+                                : 'text-[10px] text-[#8a8d87]'
+                          }`}
+                        >
+                          {disp.label}
+                        </span>
+                      )}
+                      {disp.subLabel && !isQuarterOnly && (
                         <span className="mt-0.5 text-[9.5px] text-[#8a8d87] tabular-nums">
                           {disp.subLabel}
                         </span>
@@ -621,16 +748,25 @@ export function LiquidTimeGrid({
                     gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
                   }}
                 >
-                  {flatSlots.map((slot) => (
-                    <div
-                      key={`g-${slot.key}`}
-                      className="border-r border-b border-[var(--hairline)]"
-                      style={{
-                        borderTopWidth: slot.rowIdx === 0 ? 1 : 0,
-                        borderLeftWidth: slot.colIdx === 0 ? 1 : 0,
-                      }}
-                    />
-                  ))}
+                  {flatSlots.map((slot) => {
+                    const isMajorHourTop =
+                      granularity === 'time' &&
+                      timeConfig.stepMinutes <= 30 &&
+                      slot.rowIdx > 0 &&
+                      timeRows[slot.rowIdx]?.id.endsWith(':00');
+                    return (
+                      <div
+                        key={`g-${slot.key}`}
+                        className={`border-r border-b border-[var(--hairline)] ${
+                          isMajorHourTop ? 'border-t border-t-[var(--hairline-strong)]' : ''
+                        }`}
+                        style={{
+                          borderTopWidth: slot.rowIdx === 0 || isMajorHourTop ? 1 : 0,
+                          borderLeftWidth: slot.colIdx === 0 ? 1 : 0,
+                        }}
+                      />
+                    );
+                  })}
                 </div>
 
                 {/* Personal Busy Calendar Unified Event Blocks (rendered cleanly underneath liquid ink) */}
@@ -731,6 +867,7 @@ export function LiquidTimeGrid({
                     slot.rowIdx < rows - 1 &&
                     Boolean(highlightedSlots?.has(flatSlots[idx + cols]?.key ?? ''));
                   const isDecided = decidedSlotKeys?.has(slot.key);
+                  const full = isSlotFull(slot.key);
 
                   return (
                     <button
@@ -739,25 +876,28 @@ export function LiquidTimeGrid({
                       role="gridcell"
                       aria-label={`${slot.date} ${slot.timeLabel}`}
                       aria-pressed={mode === 'answer' ? isSelected : isHighlighted}
-                      disabled={mode === 'answer' && readOnly}
+                      disabled={mode === 'answer' && (readOnly || full)}
                       onPointerDown={(e) => handleSlotPointerDown(e, slot.key, idx)}
                       onKeyDown={(e) => {
                         if (
                           (e.key === 'Enter' || e.key === ' ') &&
                           mode === 'answer' &&
                           !readOnly &&
+                          !full &&
                           onChangeMarks
                         ) {
                           e.preventDefault();
-                          const effectiveBrush: Availability = allowMaybe ? brush : 'ok';
-                          const next = { ...marks };
-                          if (next[slot.key] === effectiveBrush) delete next[slot.key];
+                          const effectiveBrush = resolveBrush(false);
+                          const next = singleChoice ? {} : { ...marks };
+                          if (marks[slot.key] === effectiveBrush) delete next[slot.key];
                           else next[slot.key] = effectiveBrush;
                           onChangeMarks(next);
                         }
                       }}
                       className={`focus-ring relative z-10 flex w-full items-center justify-center overflow-hidden rounded-xl px-1 transition-colors duration-150 ${rowHeightClass} ${
-                        mode === 'answer' && readOnly ? 'cursor-default' : 'cursor-pointer'
+                        mode === 'answer' && (readOnly || full)
+                          ? 'cursor-default opacity-50'
+                          : 'cursor-pointer'
                       }`}
                     >
                       {isHighlighted && (
