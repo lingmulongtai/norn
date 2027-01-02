@@ -492,9 +492,9 @@ export function LiquidTimeGrid({
           </div>
         </div>
 
-        {/* Mobile touch-mode toggle (Scroll vs Drag-Paint) in answer mode */}
+        {/* Touch-mode toggle (Scroll vs Drag-Paint) on phones & tablets in answer mode */}
         {mode === 'answer' && !readOnly && (
-          <div className="mb-3 sm:hidden">
+          <div className="touch-only-block mb-3">
             <GooeyTabs
               size="sm"
               aria-label={t('grid.touchModeAria')}

@@ -298,6 +298,28 @@
   background-color: var(--goo-hover);
 }
 
+/* Native-scroll frosted glass popover for GlassTimePicker (touch-safe on Android/iOS tablets & phones) */
+.norn-time-popover {
+  background-color: rgba(254, 255, 253, 0.92);
+  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+}
+
+:root[data-theme="dark"] .norn-time-popover {
+  background-color: rgba(26, 29, 38, 0.92);
+}
+
+/* Show touch-specific controls (e.g. Scroll/Paint toggle) on both phones and tablets */
+.touch-only-block {
+  display: none;
+}
+
+@media (pointer: coarse), (hover: none) {
+  .touch-only-block {
+    display: block;
+  }
+}
+
 /* Smooth Apple-spring height & opacity disclosure accordion */
 .accordion-grid {
   display: grid;
