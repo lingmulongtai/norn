@@ -15,8 +15,18 @@ function escapeHtmlText(s: string): string {
 }
 
 const DOW_JA = ['日', '月', '火', '水', '木', '金', '土'] as const;
+const WEEKDAY_KEY_JA: Record<string, string> = {
+  'dow:1': '月曜',
+  'dow:2': '火曜',
+  'dow:3': '水曜',
+  'dow:4': '木曜',
+  'dow:5': '金曜',
+  'dow:6': '土曜',
+  'dow:7': '日曜',
+};
 
 function formatShortDate(iso: string): string {
+  if (WEEKDAY_KEY_JA[iso]) return WEEKDAY_KEY_JA[iso];
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   if (!y || !m || !d) return iso;
   const dow = DOW_JA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];

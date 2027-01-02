@@ -11,15 +11,19 @@ import {
   type Availability,
   type CoverCredit,
   type CustomSlotOption,
+  type PollComment,
   type PollEvent,
+  type PollExtraConfig,
   type PollResponse,
   type PollSummary,
   type ResultsVisibility,
   type ScheduleGranularity,
+  type ScheduleKind,
   type TimeConfig,
 } from '../src/types.js';
 import { isExternalStockCover } from '../src/lib/covers.js';
 import { isValidCoverId } from './coverStore.js';
+import { dispatchPollWebhook, validateWebhookUrlSafe } from './webhooks.js';
 
 interface StoredPollResponse extends Omit<PollResponse, 'hasPasscode' | 'isMine' | 'anonymized'> {
   editTokenHash?: string | null;
@@ -30,11 +34,25 @@ interface StoredPollResponse extends Omit<PollResponse, 'hasPasscode' | 'isMine'
 interface StoredPollEvent
   extends Omit<
     PollEvent,
-    'hasPasscode' | 'responses' | 'responseCount' | 'isOrganizer' | 'resultsRestricted'
+    | 'hasPasscode'
+    | 'hasWebhook'
+    | 'responses'
+    | 'comments'
+    | 'responseCount'
+    | 'isOrganizer'
+    | 'resultsRestricted'
   > {
+  scheduleKind: ScheduleKind;
+  allowPreferred: boolean;
+  location: string;
+  expectedMembers: string[];
+  maxVotesPerSlot: number | null;
+  singleChoice: boolean;
+  webhookUrl: string | null;
   passcodeHash: string | null;
   creatorTokenHash?: string | null;
   responses: StoredPollResponse[];
+  comments: PollComment[];
 }
 
 interface StoreFile {
@@ -56,8 +74,101 @@ const STORE_PATH = path.join(DATA_DIR, 'store.json');
 
 const DEADLINE_RE = /^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d)?$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const WEEKDAY_KEY_RE = /^dow:[1-7]$/;
 const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const COVER_PRESET_RE = /^preset:[a-z0-9-]{2,32}$/;
+
+const DOW_LABELS_JA: Record<string, string> = {
+  'dow:1': '毎週月曜',
+  'dow:2': '毎週火曜',
+  'dow:3': '毎週水曜',
+  'dow:4': '毎週木曜',
+  'dow:5': '毎週金曜',
+  'dow:6': '毎週土曜',
+  'dow:7': '毎週日曜',
+};
+
+function sanitizeScheduleKind(raw?: string | null): ScheduleKind {
+  return raw === 'weekdays' ? 'weekdays' : 'dates';
+}
+
+function isCandidateDateKey(key: string, scheduleKind: ScheduleKind): boolean {
+  return scheduleKind === 'weekdays' ? WEEKDAY_KEY_RE.test(key) : ISO_DATE_RE.test(key);
+}
+
+function sanitizeLocation(raw?: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().slice(0, 200);
+}
+
+function sanitizeExpectedMembers(raw?: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, 32);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+function sanitizeMaxVotesPerSlot(raw?: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 1) return null;
+  return Math.min(100, Math.floor(num));
+}
+
+function buildExtraConfig(ev: StoredPollEvent): PollExtraConfig {
+  return {
+    scheduleKind: ev.scheduleKind,
+    allowPreferred: ev.allowPreferred,
+    location: ev.location || undefined,
+    expectedMembers: ev.expectedMembers.length > 0 ? ev.expectedMembers : undefined,
+    maxVotesPerSlot: ev.maxVotesPerSlot,
+    singleChoice: ev.singleChoice,
+  };
+}
+
+function formatSlotForWebhook(ev: StoredPollEvent, key: string): string {
+  const formatDate = (d: string): string => {
+    if (DOW_LABELS_JA[d]) return DOW_LABELS_JA[d];
+    const [y, m, day] = d.split('-').map(Number);
+    if (!y || !m || !day) return d;
+    const dow = ['日', '月', '火', '水', '木', '金', '土'][new Date(Date.UTC(y, m - 1, day)).getUTCDay()];
+    return `${m}/${day} (${dow})`;
+  };
+  if (key.includes('T')) {
+    const [date, timePart] = key.split('T');
+    return `${formatDate(date)} ${timePart.replace('~', '〜')}`;
+  }
+  if (key.includes('@')) {
+    const [date, periodId] = key.split('@');
+    const period = ev.timeConfig.periods.find((p) => p.id === periodId);
+    const label = period
+      ? period.start && period.end
+        ? `${period.label} (${period.start}〜${period.end})`
+        : period.label
+      : periodId;
+    return `${formatDate(date)} ${label}`;
+  }
+  if (key.includes('#')) {
+    const [date, slotId] = key.split('#');
+    const slot = ev.timeConfig.customSlots?.find((s) => s.date === date && s.id === slotId);
+    if (slot) {
+      const t = slot.start && slot.end ? `${slot.start}〜${slot.end}` : slot.start ?? '';
+      return `${formatDate(date)} ${[t, slot.label].filter(Boolean).join(' ')}`.trim();
+    }
+    return formatDate(date);
+  }
+  return formatDate(key);
+}
 
 function getDatabaseUrl(): string | null {
   const url = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
@@ -159,8 +270,8 @@ function sanitizeTimeConfig(
   fallback: TimeConfig = DEFAULT_TIME_CONFIG,
 ): TimeConfig {
   const stepRaw = raw?.stepMinutes;
-  const stepMinutes: 30 | 60 | 120 =
-    stepRaw === 30 || stepRaw === 60 || stepRaw === 120
+  const stepMinutes: 15 | 30 | 60 | 120 =
+    stepRaw === 15 || stepRaw === 30 || stepRaw === 60 || stepRaw === 120
       ? stepRaw
       : fallback.stepMinutes;
   const startMinute =
@@ -188,7 +299,12 @@ function sanitizeTimeConfig(
 
   const customSlots: CustomSlotOption[] = Array.isArray(raw?.customSlots)
     ? raw.customSlots
-        .filter((s) => s && typeof s.date === 'string' && ISO_DATE_RE.test(s.date))
+        .filter(
+          (s) =>
+            s &&
+            typeof s.date === 'string' &&
+            (ISO_DATE_RE.test(s.date) || WEEKDAY_KEY_RE.test(s.date)),
+        )
         .slice(0, 60)
         .map((s, idx) => ({
           id:
@@ -244,26 +360,53 @@ export function isDeadlinePassed(deadline: string | null, timeZone: string): boo
 }
 
 function normalizeEvent(
-  raw: StoredPollEvent & { decidedDate?: string | null },
+  raw: Partial<StoredPollEvent> & {
+    id: string;
+    title: string;
+    defaultMonth: string;
+    createdAt: string;
+    decidedDate?: string | null;
+  },
 ): StoredPollEvent {
   return {
     ...raw,
+    description: raw.description ?? '',
     granularity:
       raw.granularity === 'time' ||
       raw.granularity === 'period' ||
       raw.granularity === 'custom'
         ? raw.granularity
         : 'date',
+    scheduleKind: sanitizeScheduleKind(raw.scheduleKind),
     timeConfig: sanitizeTimeConfig(raw.timeConfig, DEFAULT_TIME_CONFIG),
+    candidateDates: Array.isArray(raw.candidateDates) ? raw.candidateDates : [],
     timeZone: sanitizeTimeZone(raw.timeZone),
     allowMaybe: raw.allowMaybe ?? true,
+    allowPreferred: Boolean(raw.allowPreferred),
+    location: sanitizeLocation(raw.location),
+    expectedMembers: sanitizeExpectedMembers(raw.expectedMembers),
+    maxVotesPerSlot: sanitizeMaxVotesPerSlot(raw.maxVotesPerSlot),
+    singleChoice: Boolean(raw.singleChoice),
+    webhookUrl:
+      typeof raw.webhookUrl === 'string' && raw.webhookUrl.trim().startsWith('https://')
+        ? raw.webhookUrl.trim().slice(0, 512)
+        : null,
     deadline: raw.deadline ?? null,
+    closed: Boolean(raw.closed),
     decidedSlot: raw.decidedSlot ?? raw.decidedDate ?? null,
     resultsVisibility: sanitizeVisibility(raw.resultsVisibility),
     allowMultipleResponses: raw.allowMultipleResponses ?? true,
     coverImage: sanitizeCoverImage(raw.coverImage),
     coverCredit: sanitizeCoverCredit(raw.coverCredit),
+    passcodeHash: raw.passcodeHash ?? null,
+    creatorTokenHash: raw.creatorTokenHash ?? null,
     responses: Array.isArray(raw.responses) ? raw.responses : [],
+    comments: Array.isArray(raw.comments)
+      ? raw.comments.filter(
+          (c): c is PollComment =>
+            Boolean(c && typeof c.id === 'string' && typeof c.body === 'string'),
+        )
+      : [],
   };
 }
 
@@ -296,7 +439,14 @@ function matchesResponseOwner(resp: StoredPollResponse, auth?: ViewerAuth): bool
 }
 
 function toPublicEvent(ev: StoredPollEvent, auth?: ViewerAuth): PollEvent {
-  const { passcodeHash, creatorTokenHash: _cth, responses: rawResponses, ...rest } = ev;
+  const {
+    passcodeHash,
+    creatorTokenHash: _cth,
+    webhookUrl,
+    responses: rawResponses,
+    comments: rawComments,
+    ...rest
+  } = ev;
   const organizer = isOrganizerAuth(ev, auth);
   const responseCount = rawResponses.length;
 
@@ -345,10 +495,21 @@ function toPublicEvent(ev: StoredPollEvent, auth?: ViewerAuth): PollEvent {
       }));
   }
 
+  const publicComments: PollComment[] = resultsRestricted
+    ? []
+    : !organizer && ev.resultsVisibility === 'anonymous'
+      ? rawComments.map((c) => ({
+          ...c,
+          author: c.isOrganizer ? c.author : '匿名',
+        }))
+      : rawComments;
+
   return {
     ...rest,
     hasPasscode: Boolean(passcodeHash),
+    hasWebhook: Boolean(webhookUrl),
     responses: publicResponses,
+    comments: publicComments,
     responseCount,
     isOrganizer: organizer,
     resultsRestricted,
@@ -364,6 +525,7 @@ function toSummary(e: StoredPollEvent, responseCountOverride?: number): PollSumm
     id: e.id,
     title: e.title,
     granularity: e.granularity,
+    scheduleKind: e.scheduleKind,
     defaultMonth: e.defaultMonth,
     timeZone: e.timeZone,
     candidateCount:
@@ -425,6 +587,12 @@ async function ensurePostgresSchema(): Promise<void> {
         ALTER TABLE norn_events ADD COLUMN IF NOT EXISTS cover_credit JSONB
       `;
       await sql`
+        ALTER TABLE norn_events ADD COLUMN IF NOT EXISTS extra_config JSONB
+      `;
+      await sql`
+        ALTER TABLE norn_events ADD COLUMN IF NOT EXISTS webhook_url TEXT
+      `;
+      await sql`
         CREATE TABLE IF NOT EXISTS norn_responses (
           id TEXT PRIMARY KEY,
           event_id TEXT NOT NULL REFERENCES norn_events(id) ON DELETE CASCADE,
@@ -440,6 +608,20 @@ async function ensurePostgresSchema(): Promise<void> {
       await sql`
         CREATE INDEX IF NOT EXISTS idx_norn_responses_event_id
         ON norn_responses(event_id, created_at)
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS norn_comments (
+          id TEXT PRIMARY KEY,
+          event_id TEXT NOT NULL REFERENCES norn_events(id) ON DELETE CASCADE,
+          author TEXT NOT NULL,
+          body TEXT NOT NULL,
+          is_organizer BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_norn_comments_event_id
+        ON norn_comments(event_id, created_at)
       `;
 
       // Safe one-time migration of any legacy events stored in Vercel Blob norn/store.json
@@ -516,12 +698,18 @@ async function ensurePostgresSchema(): Promise<void> {
 function rowToStoredEvent(
   row: Record<string, unknown>,
   responses: StoredPollResponse[],
+  comments: PollComment[] = [],
 ): StoredPollEvent {
+  const extra =
+    row.extra_config && typeof row.extra_config === 'object'
+      ? (row.extra_config as PollExtraConfig)
+      : {};
   return normalizeEvent({
     id: String(row.id),
     title: String(row.title),
     description: String(row.description ?? ''),
     granularity: String(row.granularity ?? 'date') as ScheduleGranularity,
+    scheduleKind: sanitizeScheduleKind(extra.scheduleKind),
     timeConfig: (row.time_config ?? DEFAULT_TIME_CONFIG) as TimeConfig,
     candidateDates: Array.isArray(row.candidate_dates)
       ? (row.candidate_dates as string[])
@@ -529,6 +717,12 @@ function rowToStoredEvent(
     defaultMonth: String(row.default_month),
     timeZone: String(row.time_zone ?? 'Asia/Tokyo'),
     allowMaybe: Boolean(row.allow_maybe),
+    allowPreferred: Boolean(extra.allowPreferred),
+    location: sanitizeLocation(extra.location),
+    expectedMembers: sanitizeExpectedMembers(extra.expectedMembers),
+    maxVotesPerSlot: sanitizeMaxVotesPerSlot(extra.maxVotesPerSlot),
+    singleChoice: Boolean(extra.singleChoice),
+    webhookUrl: row.webhook_url ? String(row.webhook_url) : null,
     deadline: row.deadline ? String(row.deadline) : null,
     closed: Boolean(row.closed),
     decidedSlot: row.decided_slot ? String(row.decided_slot) : null,
@@ -546,7 +740,21 @@ function rowToStoredEvent(
         ? row.created_at.toISOString()
         : String(row.created_at),
     responses,
+    comments,
   });
+}
+
+function rowToStoredComment(row: Record<string, unknown>): PollComment {
+  return {
+    id: String(row.id),
+    author: String(row.author ?? ''),
+    body: String(row.body ?? ''),
+    isOrganizer: Boolean(row.is_organizer),
+    createdAt:
+      row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : String(row.created_at),
+  };
 }
 
 function rowToStoredResponse(row: Record<string, unknown>): StoredPollResponse {
@@ -624,7 +832,7 @@ function writeLocalStore(store: StoreFile): void {
 
 function isValidMarkKey(ev: StoredPollEvent, key: string): boolean {
   if (ev.granularity === 'custom') {
-    const match = key.match(/^(\d{4}-\d{2}-\d{2})#([a-zA-Z0-9_-]+)$/);
+    const match = key.match(/^(\d{4}-\d{2}-\d{2}|dow:[1-7])#([a-zA-Z0-9_-]+)$/);
     if (!match) return false;
     return Boolean(
       ev.timeConfig.customSlots?.some(
@@ -634,17 +842,19 @@ function isValidMarkKey(ev: StoredPollEvent, key: string): boolean {
   }
   const allowedDates = ev.candidateDates.length > 0 ? new Set(ev.candidateDates) : null;
   if (ev.granularity === 'date') {
-    if (!ISO_DATE_RE.test(key)) return false;
+    if (!isCandidateDateKey(key, ev.scheduleKind)) return false;
     return !allowedDates || allowedDates.has(key);
   }
   if (ev.granularity === 'period') {
-    const match = key.match(/^(\d{4}-\d{2}-\d{2})@([a-zA-Z0-9_-]+)$/);
+    const match = key.match(/^(\d{4}-\d{2}-\d{2}|dow:[1-7])@([a-zA-Z0-9_-]+)$/);
     if (!match) return false;
+    if (!isCandidateDateKey(match[1], ev.scheduleKind)) return false;
     if (allowedDates && !allowedDates.has(match[1])) return false;
     return ev.timeConfig.periods.some((p) => p.id === match[2]);
   }
-  const match = key.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/);
+  const match = key.match(/^(\d{4}-\d{2}-\d{2}|dow:[1-7])T(\d{2}:\d{2})$/);
   if (!match) return false;
+  if (!isCandidateDateKey(match[1], ev.scheduleKind)) return false;
   return !allowedDates || allowedDates.has(match[1]);
 }
 
@@ -653,14 +863,22 @@ async function fetchStoredEventPg(id: string): Promise<StoredPollEvent | null> {
   const sql = getSql();
   const rows = await sql`SELECT * FROM norn_events WHERE id = ${id} LIMIT 1`;
   if (rows.length === 0) return null;
-  const respRows = await sql`
-    SELECT * FROM norn_responses
-    WHERE event_id = ${id}
-    ORDER BY created_at ASC, id ASC
-  `;
+  const [respRows, commentRows] = await Promise.all([
+    sql`
+      SELECT * FROM norn_responses
+      WHERE event_id = ${id}
+      ORDER BY created_at ASC, id ASC
+    `,
+    sql`
+      SELECT * FROM norn_comments
+      WHERE event_id = ${id}
+      ORDER BY created_at ASC, id ASC
+    `,
+  ]);
   return rowToStoredEvent(
     rows[0] as Record<string, unknown>,
     respRows.map((r) => rowToStoredResponse(r as Record<string, unknown>)),
+    commentRows.map((c) => rowToStoredComment(c as Record<string, unknown>)),
   );
 }
 
@@ -727,18 +945,34 @@ export async function createEvent(input: {
   title: string;
   description?: string;
   granularity?: ScheduleGranularity;
+  scheduleKind?: ScheduleKind;
   timeConfig?: Partial<TimeConfig>;
   candidateDates: string[];
   defaultMonth: string;
   timeZone?: string;
   allowMaybe?: boolean;
+  allowPreferred?: boolean;
+  location?: string;
+  expectedMembers?: string[];
+  maxVotesPerSlot?: number | null;
+  singleChoice?: boolean;
+  webhookUrl?: string | null;
   deadline?: string | null;
   resultsVisibility?: ResultsVisibility;
   allowMultipleResponses?: boolean;
   coverImage?: string | null;
   coverCredit?: CoverCredit | null;
   passcode?: string;
-}): Promise<{ event: PollEvent; creatorToken: string }> {
+}): Promise<{ event: PollEvent; creatorToken: string } | { error: string; status: number }> {
+  let cleanWebhookUrl: string | null = null;
+  if (typeof input.webhookUrl === 'string' && input.webhookUrl.trim()) {
+    const checked = await validateWebhookUrlSafe(input.webhookUrl);
+    if ('error' in checked) {
+      return { error: checked.error, status: 400 };
+    }
+    cleanWebhookUrl = checked.url;
+  }
+
   const id = crypto.randomBytes(9).toString('base64url');
   const creatorToken = crypto.randomBytes(16).toString('base64url');
   const granularity: ScheduleGranularity =
@@ -747,17 +981,25 @@ export async function createEvent(input: {
     input.granularity === 'custom'
       ? input.granularity
       : 'date';
+  const scheduleKind: ScheduleKind =
+    granularity === 'custom' ? 'dates' : sanitizeScheduleKind(input.scheduleKind);
 
   const timeConfig = sanitizeTimeConfig(input.timeConfig, DEFAULT_TIME_CONFIG);
 
   const sortedDates =
     granularity === 'custom' && timeConfig.customSlots?.length
       ? Array.from(new Set(timeConfig.customSlots.map((s) => s.date))).sort()
-      : Array.from(new Set(input.candidateDates.filter((d) => ISO_DATE_RE.test(d)))).sort();
+      : Array.from(
+          new Set(
+            input.candidateDates.filter((d) => isCandidateDateKey(d, scheduleKind)),
+          ),
+        ).sort();
 
   const defaultMonth = /^\d{4}-\d{2}$/.test(input.defaultMonth)
     ? input.defaultMonth
-    : sortedDates[0]?.slice(0, 7) ?? new Date().toISOString().slice(0, 7);
+    : scheduleKind === 'dates' && sortedDates[0] && ISO_DATE_RE.test(sortedDates[0])
+      ? sortedDates[0].slice(0, 7)
+      : new Date().toISOString().slice(0, 7);
 
   const now = new Date().toISOString();
   const ev: StoredPollEvent = {
@@ -765,11 +1007,18 @@ export async function createEvent(input: {
     title: input.title.trim().slice(0, 80) || '無題の日程調整',
     description: (input.description ?? '').trim().slice(0, 400),
     granularity,
+    scheduleKind,
     timeConfig,
     candidateDates: sortedDates,
     defaultMonth,
     timeZone: sanitizeTimeZone(input.timeZone),
     allowMaybe: input.allowMaybe !== false,
+    allowPreferred: Boolean(input.allowPreferred),
+    location: sanitizeLocation(input.location),
+    expectedMembers: sanitizeExpectedMembers(input.expectedMembers),
+    maxVotesPerSlot: sanitizeMaxVotesPerSlot(input.maxVotesPerSlot),
+    singleChoice: Boolean(input.singleChoice),
+    webhookUrl: cleanWebhookUrl,
     deadline: input.deadline && DEADLINE_RE.test(input.deadline) ? input.deadline : null,
     closed: false,
     decidedSlot: null,
@@ -782,6 +1031,7 @@ export async function createEvent(input: {
     creatorTokenHash: hashCreatorToken(creatorToken),
     createdAt: now,
     responses: [],
+    comments: [],
   };
 
   if (getDatabaseUrl()) {
@@ -792,6 +1042,7 @@ export async function createEvent(input: {
         id, title, description, granularity, time_config, candidate_dates,
         default_month, time_zone, allow_maybe, deadline, closed, decided_slot,
         results_visibility, allow_multiple_responses, cover_image, cover_credit,
+        extra_config, webhook_url,
         passcode_hash, creator_token_hash, created_at, updated_at
       ) VALUES (
         ${ev.id}, ${ev.title}, ${ev.description}, ${ev.granularity},
@@ -801,6 +1052,8 @@ export async function createEvent(input: {
         ${ev.closed}, ${ev.decidedSlot}, ${ev.resultsVisibility},
         ${ev.allowMultipleResponses}, ${ev.coverImage},
         ${ev.coverCredit ? JSON.stringify(ev.coverCredit) : null}::jsonb,
+        ${JSON.stringify(buildExtraConfig(ev))}::jsonb,
+        ${ev.webhookUrl},
         ${ev.passcodeHash}, ${ev.creatorTokenHash ?? null},
         ${ev.createdAt}::timestamptz, ${ev.createdAt}::timestamptz
       )
@@ -860,10 +1113,37 @@ export async function upsertResponse(
 
     const cleanMarks: Record<string, Availability> = {};
     for (const [k, v] of Object.entries(input.marks ?? {})) {
-      if (v !== 'ok' && v !== 'maybe') continue;
+      if (v !== 'preferred' && v !== 'ok' && v !== 'maybe') continue;
       if (v === 'maybe' && !ev.allowMaybe) continue;
       if (!isValidMarkKey(ev, k)) continue;
-      cleanMarks[k] = v;
+      cleanMarks[k] = v === 'preferred' && !ev.allowPreferred ? 'ok' : v;
+    }
+
+    if (ev.singleChoice && Object.keys(cleanMarks).length > 1) {
+      return {
+        error: 'この日程調整は1人1枠まで選択できます',
+        status: 400,
+        code: 'SINGLE_CHOICE_LIMIT',
+      };
+    }
+
+    if (ev.maxVotesPerSlot && ev.maxVotesPerSlot > 0) {
+      for (const [k, v] of Object.entries(cleanMarks)) {
+        if (v !== 'ok' && v !== 'preferred') continue;
+        let otherCount = 0;
+        for (const r of ev.responses) {
+          if (input.responseId && r.id === input.responseId) continue;
+          const rv = r.marks[k];
+          if (rv === 'ok' || rv === 'preferred') otherCount += 1;
+        }
+        if (otherCount >= ev.maxVotesPerSlot) {
+          return {
+            error: '選択した枠はすでに定員に達しました。別の枠を選んでください。',
+            status: 409,
+            code: 'SLOT_FULL',
+          };
+        }
+      }
     }
 
     const now = new Date().toISOString();
@@ -1001,6 +1281,25 @@ export async function upsertResponse(
 
     const refreshed = await fetchStoredEventPg(eventId);
     if (!refreshed) return { error: 'イベントが見つかりません', status: 404 };
+    if (refreshed.webhookUrl) {
+      const respondedNames = new Set(
+        refreshed.responses.map((r) => r.name.trim().toLowerCase()),
+      );
+      const expected = refreshed.expectedMembers;
+      const allResponded =
+        expected.length > 0 &&
+        expected.every((m) => respondedNames.has(m.trim().toLowerCase()));
+      await dispatchPollWebhook(refreshed.webhookUrl, {
+        kind: 'response_submitted',
+        eventId: refreshed.id,
+        eventTitle: refreshed.title,
+        respondentName: target.name,
+        isUpdate: outcome.mode === 'update',
+        responseCount: refreshed.responses.length,
+        expectedCount: expected.length,
+        allResponded,
+      });
+    }
     const effectiveAuth: ViewerAuth = {
       ...auth,
       editToken: outcome.newEditToken ?? input.editToken,
@@ -1035,6 +1334,26 @@ export async function upsertResponse(
       if (idx >= 0) ev.responses[idx] = outcome.target;
     }
     writeLocalStore(store);
+
+    if (ev.webhookUrl) {
+      const respondedNames = new Set(
+        ev.responses.map((r) => r.name.trim().toLowerCase()),
+      );
+      const expected = ev.expectedMembers;
+      const allResponded =
+        expected.length > 0 &&
+        expected.every((m) => respondedNames.has(m.trim().toLowerCase()));
+      await dispatchPollWebhook(ev.webhookUrl, {
+        kind: 'response_submitted',
+        eventId: ev.id,
+        eventTitle: ev.title,
+        respondentName: outcome.target.name,
+        isUpdate: outcome.mode === 'update',
+        responseCount: ev.responses.length,
+        expectedCount: expected.length,
+        allResponded,
+      });
+    }
 
     const effectiveAuth: ViewerAuth = {
       ...auth,
@@ -1137,11 +1456,18 @@ export async function updateEvent(
     title?: string;
     description?: string;
     granularity?: ScheduleGranularity;
+    scheduleKind?: ScheduleKind;
     timeConfig?: Partial<TimeConfig>;
     candidateDates?: string[];
     defaultMonth?: string;
     timeZone?: string;
     allowMaybe?: boolean;
+    allowPreferred?: boolean;
+    location?: string;
+    expectedMembers?: string[];
+    maxVotesPerSlot?: number | null;
+    singleChoice?: boolean;
+    webhookUrl?: string | null;
     deadline?: string | null;
     closed?: boolean;
     decidedSlot?: string | null;
@@ -1158,9 +1484,24 @@ export async function updateEvent(
     passcode: input.passcode,
   };
 
+  let validatedWebhook: string | null | undefined = undefined;
+  if (input.webhookUrl !== undefined) {
+    if (input.webhookUrl === null || !input.webhookUrl.trim()) {
+      validatedWebhook = null;
+    } else {
+      const checked = await validateWebhookUrlSafe(input.webhookUrl);
+      if ('error' in checked) {
+        return { error: checked.error, status: 400 };
+      }
+      validatedWebhook = checked.url;
+    }
+  }
+
   const applyPatch = (
     ev: StoredPollEvent,
-  ): { ok: true } | { error: string; status: number; code?: string } => {
+  ):
+    | { ok: true; newlyDecidedSlot: string | null }
+    | { error: string; status: number; code?: string } => {
     // Strictly require creatorToken or passcode whenever either secret is configured
     if (ev.creatorTokenHash || ev.passcodeHash) {
       if (!isOrganizerAuth(ev, viewerAuth)) {
@@ -1173,6 +1514,8 @@ export async function updateEvent(
         };
       }
     }
+
+    const prevDecidedSlot = ev.decidedSlot;
 
     if (typeof input.title === 'string' && input.title.trim()) {
       ev.title = input.title.trim().slice(0, 80);
@@ -1189,6 +1532,10 @@ export async function updateEvent(
     ) {
       ev.granularity = input.granularity;
     }
+    if (ev.responses.length === 0 && input.scheduleKind !== undefined) {
+      ev.scheduleKind =
+        ev.granularity === 'custom' ? 'dates' : sanitizeScheduleKind(input.scheduleKind);
+    }
     if (input.timeConfig && typeof input.timeConfig === 'object') {
       ev.timeConfig = sanitizeTimeConfig(input.timeConfig, ev.timeConfig);
     }
@@ -1196,16 +1543,23 @@ export async function updateEvent(
       ev.candidateDates = Array.from(
         new Set(ev.timeConfig.customSlots.map((s) => s.date)),
       ).sort();
-      if (!input.defaultMonth || !/^\d{4}-\d{2}$/.test(input.defaultMonth)) {
+      if (
+        (!input.defaultMonth || !/^\d{4}-\d{2}$/.test(input.defaultMonth)) &&
+        ev.candidateDates[0] &&
+        ISO_DATE_RE.test(ev.candidateDates[0])
+      ) {
         ev.defaultMonth = ev.candidateDates[0].slice(0, 7);
       }
     } else if (Array.isArray(input.candidateDates)) {
       const sortedDates = Array.from(
-        new Set(input.candidateDates.filter((d) => ISO_DATE_RE.test(d))),
+        new Set(
+          input.candidateDates.filter((d) => isCandidateDateKey(d, ev.scheduleKind)),
+        ),
       ).sort();
       ev.candidateDates = sortedDates;
       if (
         sortedDates.length > 0 &&
+        ISO_DATE_RE.test(sortedDates[0]) &&
         (!input.defaultMonth || !/^\d{4}-\d{2}$/.test(input.defaultMonth))
       ) {
         ev.defaultMonth = sortedDates[0].slice(0, 7);
@@ -1219,6 +1573,24 @@ export async function updateEvent(
     }
     if (typeof input.allowMaybe === 'boolean') {
       ev.allowMaybe = input.allowMaybe;
+    }
+    if (typeof input.allowPreferred === 'boolean') {
+      ev.allowPreferred = input.allowPreferred;
+    }
+    if (input.location !== undefined) {
+      ev.location = sanitizeLocation(input.location);
+    }
+    if (input.expectedMembers !== undefined) {
+      ev.expectedMembers = sanitizeExpectedMembers(input.expectedMembers);
+    }
+    if (input.maxVotesPerSlot !== undefined) {
+      ev.maxVotesPerSlot = sanitizeMaxVotesPerSlot(input.maxVotesPerSlot);
+    }
+    if (typeof input.singleChoice === 'boolean') {
+      ev.singleChoice = input.singleChoice;
+    }
+    if (validatedWebhook !== undefined) {
+      ev.webhookUrl = validatedWebhook;
     }
     if (input.deadline !== undefined) {
       ev.deadline =
@@ -1246,7 +1618,9 @@ export async function updateEvent(
     if (input.coverCredit !== undefined) {
       ev.coverCredit = ev.coverImage ? sanitizeCoverCredit(input.coverCredit) : null;
     }
-    return { ok: true };
+    const newlyDecidedSlot =
+      ev.decidedSlot && ev.decidedSlot !== prevDecidedSlot ? ev.decidedSlot : null;
+    return { ok: true, newlyDecidedSlot };
   };
 
   if (getDatabaseUrl()) {
@@ -1273,9 +1647,20 @@ export async function updateEvent(
           allow_multiple_responses = ${ev.allowMultipleResponses},
           cover_image = ${ev.coverImage},
           cover_credit = ${ev.coverCredit ? JSON.stringify(ev.coverCredit) : null}::jsonb,
+          extra_config = ${JSON.stringify(buildExtraConfig(ev))}::jsonb,
+          webhook_url = ${ev.webhookUrl},
           updated_at = NOW()
       WHERE id = ${eventId}
     `;
+    if (perm.newlyDecidedSlot && ev.webhookUrl) {
+      await dispatchPollWebhook(ev.webhookUrl, {
+        kind: 'slot_decided',
+        eventId: ev.id,
+        eventTitle: ev.title,
+        decidedSlotLabel: formatSlotForWebhook(ev, perm.newlyDecidedSlot),
+        location: ev.location || undefined,
+      });
+    }
     return { event: toPublicEvent(ev, viewerAuth) };
   }
 
@@ -1285,6 +1670,110 @@ export async function updateEvent(
     if (!ev) return { error: 'イベントが見つかりません', status: 404 };
     const perm = applyPatch(ev);
     if ('error' in perm) return perm;
+    writeLocalStore(store);
+    if (perm.newlyDecidedSlot && ev.webhookUrl) {
+      await dispatchPollWebhook(ev.webhookUrl, {
+        kind: 'slot_decided',
+        eventId: ev.id,
+        eventTitle: ev.title,
+        decidedSlotLabel: formatSlotForWebhook(ev, perm.newlyDecidedSlot),
+        location: ev.location || undefined,
+      });
+    }
+    return { event: toPublicEvent(ev, viewerAuth) };
+  });
+}
+
+export async function addComment(
+  eventId: string,
+  input: {
+    author: string;
+    body: string;
+    creatorToken?: string;
+    organizerPasscode?: string;
+  },
+): Promise<{ event: PollEvent; comment: PollComment } | { error: string; status: number; code?: string }> {
+  const cleanAuthor = input.author.trim().slice(0, 32);
+  const cleanBody = input.body.trim().slice(0, 400);
+  if (!cleanAuthor) return { error: '名前を入力してください', status: 400 };
+  if (!cleanBody) return { error: 'コメントを入力してください', status: 400 };
+
+  const viewerAuth: ViewerAuth = {
+    creatorToken: input.creatorToken,
+    passcode: input.organizerPasscode,
+  };
+
+  if (getDatabaseUrl()) {
+    const ev = await fetchStoredEventPg(eventId);
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    const comment: PollComment = {
+      id: `c-${crypto.randomBytes(5).toString('hex')}`,
+      author: cleanAuthor,
+      body: cleanBody,
+      isOrganizer: isOrganizerAuth(ev, viewerAuth),
+      createdAt: new Date().toISOString(),
+    };
+    const sql = getSql();
+    await sql`
+      INSERT INTO norn_comments (id, event_id, author, body, is_organizer, created_at)
+      VALUES (
+        ${comment.id}, ${eventId}, ${comment.author}, ${comment.body},
+        ${Boolean(comment.isOrganizer)}, ${comment.createdAt}::timestamptz
+      )
+    `;
+    const refreshed = await fetchStoredEventPg(eventId);
+    if (!refreshed) return { error: 'イベントが見つかりません', status: 404 };
+    return { event: toPublicEvent(refreshed, viewerAuth), comment };
+  }
+
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    const ev = store.events[eventId];
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    const comment: PollComment = {
+      id: `c-${crypto.randomBytes(5).toString('hex')}`,
+      author: cleanAuthor,
+      body: cleanBody,
+      isOrganizer: isOrganizerAuth(ev, viewerAuth),
+      createdAt: new Date().toISOString(),
+    };
+    ev.comments = [...ev.comments, comment].slice(-200);
+    writeLocalStore(store);
+    return { event: toPublicEvent(ev, viewerAuth), comment };
+  });
+}
+
+export async function deleteComment(
+  eventId: string,
+  commentId: string,
+  auth?: { creatorToken?: string; organizerPasscode?: string },
+): Promise<{ event: PollEvent } | { error: string; status: number; code?: string }> {
+  const viewerAuth: ViewerAuth = {
+    creatorToken: auth?.creatorToken,
+    passcode: auth?.organizerPasscode,
+  };
+
+  if (getDatabaseUrl()) {
+    const ev = await fetchStoredEventPg(eventId);
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    if ((ev.creatorTokenHash || ev.passcodeHash) && !isOrganizerAuth(ev, viewerAuth)) {
+      return { error: 'コメントの削除は幹事のみ可能です', status: 403, code: 'ORGANIZER_ONLY' };
+    }
+    const sql = getSql();
+    await sql`DELETE FROM norn_comments WHERE id = ${commentId} AND event_id = ${eventId}`;
+    const refreshed = await fetchStoredEventPg(eventId);
+    if (!refreshed) return { error: 'イベントが見つかりません', status: 404 };
+    return { event: toPublicEvent(refreshed, viewerAuth) };
+  }
+
+  return withLocalLock(async () => {
+    const store = readLocalStore();
+    const ev = store.events[eventId];
+    if (!ev) return { error: 'イベントが見つかりません', status: 404 };
+    if ((ev.creatorTokenHash || ev.passcodeHash) && !isOrganizerAuth(ev, viewerAuth)) {
+      return { error: 'コメントの削除は幹事のみ可能です', status: 403, code: 'ORGANIZER_ONLY' };
+    }
+    ev.comments = ev.comments.filter((c) => c.id !== commentId);
     writeLocalStore(store);
     return { event: toPublicEvent(ev, viewerAuth) };
   });

@@ -327,7 +327,56 @@ export function formatMonthHeading(ym: string, locale: Locale = 'ja'): string {
   return `${EN_MONTHS_LONG[month - 1] ?? ''} ${year}`;
 }
 
+export function isWeekdayKey(raw: string): boolean {
+  return /^dow:[1-7]$/.test(raw);
+}
+
+export function getWeekdayIndex(raw: string): number {
+  const m = raw.match(/^dow:([1-7])$/);
+  return m ? Number(m[1]) - 1 : 0; // 0 = Mon .. 6 = Sun
+}
+
+export function extractSlotDatePart(slotKey: string): string {
+  const idx = slotKey.search(/[T@#]/);
+  return idx === -1 ? slotKey : slotKey.slice(0, idx);
+}
+
+/** Map a recurring weekday key ("dow:1".."dow:7") onto the canonical ref week (2027-01-04 is Monday) */
+function weekdayKeyToRefIso(dowKey: string): string {
+  const idx = getWeekdayIndex(dowKey);
+  return toIsoDate(2027, 1, 4 + idx);
+}
+
+function isoToWeekdayKey(iso: string): string {
+  const { year, month, day } = parseIsoDate(iso);
+  const d = new Date(year, month - 1, day);
+  const monBased = (d.getDay() + 6) % 7; // 0=Mon..6=Sun
+  return `dow:${monBased + 1}`;
+}
+
+/** Resolve a recurring weekday key to the next upcoming calendar date (for calendar export) */
+export function nextDateForWeekdayKey(dowKey: string, fromDate = new Date()): string {
+  const targetMonBased = getWeekdayIndex(dowKey); // 0=Mon..6=Sun
+  const todayMonBased = (fromDate.getDay() + 6) % 7;
+  let delta = (targetMonBased - todayMonBased + 7) % 7;
+  if (delta === 0) delta = 7;
+  const d = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate() + delta);
+  return toIsoDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
+}
+
+export function formatWeekdayLong(dowKey: string, locale: Locale = 'ja'): string {
+  const idx = getWeekdayIndex(dowKey);
+  const short = getWeekdays(locale)[idx] ?? '';
+  if (locale === 'ja') return `毎週${short}曜`;
+  if (locale === 'zh' || locale === 'zh-TW') return `每周${short}`;
+  if (locale === 'ko') return `매주 ${short}요일`;
+  const enFull = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const esFull = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+  return locale === 'es' ? esFull[idx] ?? short : enFull[idx] ?? short;
+}
+
 export function formatDateJa(iso: string, locale: Locale = 'ja'): string {
+  if (isWeekdayKey(iso)) return formatWeekdayLong(iso, locale);
   const { year, month, day } = parseIsoDate(iso);
   const d = new Date(year, month - 1, day);
   const dow = getWeekdays(locale)[(d.getDay() + 6) % 7];
@@ -344,6 +393,14 @@ export function formatDateJa(iso: string, locale: Locale = 'ja'): string {
 }
 
 export function formatDateShortJa(iso: string, locale: Locale = 'ja'): string {
+  if (isWeekdayKey(iso)) {
+    const idx = getWeekdayIndex(iso);
+    const short = getWeekdays(locale)[idx] ?? '';
+    if (locale === 'ja') return `${short}曜`;
+    if (locale === 'zh' || locale === 'zh-TW') return `周${short}`;
+    if (locale === 'ko') return `${short}요일`;
+    return short;
+  }
   const { year, month, day } = parseIsoDate(iso);
   const d = new Date(year, month - 1, day);
   const dow = getWeekdays(locale)[(d.getDay() + 6) % 7];
@@ -360,6 +417,14 @@ export function formatColDateHeader(
   iso: string,
   locale: Locale = 'ja',
 ): { md: string; dow: string } {
+  if (isWeekdayKey(iso)) {
+    const idx = getWeekdayIndex(iso);
+    const short = getWeekdays(locale)[idx] ?? '';
+    if (locale === 'ja') return { md: `${short}曜`, dow: '毎週' };
+    if (locale === 'zh' || locale === 'zh-TW') return { md: `周${short}`, dow: '每周' };
+    if (locale === 'ko') return { md: `${short}요일`, dow: '매주' };
+    return { md: short, dow: locale === 'es' ? 'Sem.' : 'Weekly' };
+  }
   const { year, month, day } = parseIsoDate(iso);
   const d = new Date(year, month - 1, day);
   const dow = getWeekdays(locale)[(d.getDay() + 6) % 7];
@@ -522,9 +587,10 @@ export function formatSlotKeyJa(
     let shownDate = date;
     let timeText = period?.start && period?.end ? `${period.start}–${period.end}` : '';
     if (period?.start && period?.end && fromTz !== toTz) {
-      const s = convertWallClock(date, period.start, fromTz, toTz);
-      const e = convertWallClock(date, period.end, fromTz, toTz);
-      shownDate = s.date;
+      const refDate = isWeekdayKey(date) ? weekdayKeyToRefIso(date) : date;
+      const s = convertWallClock(refDate, period.start, fromTz, toTz);
+      const e = convertWallClock(refDate, period.end, fromTz, toTz);
+      shownDate = isWeekdayKey(date) ? isoToWeekdayKey(s.date) : s.date;
       timeText = `${s.hhmm}–${e.hhmm}`;
     }
     const suffix = period
@@ -536,14 +602,16 @@ export function formatSlotKeyJa(
       : pid;
     return `${formatDateJa(shownDate, locale)} ${suffix}`;
   }
-  // time mode: either "YYYY-MM-DDTHH:MM" or merged "YYYY-MM-DDTHH:MM~HH:MM"
+  // time mode: either "<date>THH:MM" or merged "<date>THH:MM~HH:MM"
   const [date, timePart = ''] = slotKey.split('T');
   if (timePart.includes('~')) {
     const [s, e] = timePart.split('~');
     if (fromTz !== toTz) {
-      const cs = convertWallClock(date, s, fromTz, toTz);
-      const ce = convertWallClock(date, e, fromTz, toTz);
-      return `${formatDateJa(cs.date, locale)} ${cs.hhmm}${sep}${ce.hhmm}`;
+      const refDate = isWeekdayKey(date) ? weekdayKeyToRefIso(date) : date;
+      const cs = convertWallClock(refDate, s, fromTz, toTz);
+      const ce = convertWallClock(refDate, e, fromTz, toTz);
+      const shownDate = isWeekdayKey(date) ? isoToWeekdayKey(cs.date) : cs.date;
+      return `${formatDateJa(shownDate, locale)} ${cs.hhmm}${sep}${ce.hhmm}`;
     }
     return `${formatDateJa(date, locale)} ${s}${sep}${e}`;
   }
@@ -551,9 +619,11 @@ export function formatSlotKeyJa(
   const endMin = startMin + event.timeConfig.stepMinutes;
   const endStr = minutesToHHMM(endMin);
   if (fromTz !== toTz) {
-    const cs = convertWallClock(date, timePart, fromTz, toTz);
-    const ce = convertWallClock(date, endStr, fromTz, toTz);
-    return `${formatDateJa(cs.date, locale)} ${cs.hhmm}${sep}${ce.hhmm}`;
+    const refDate = isWeekdayKey(date) ? weekdayKeyToRefIso(date) : date;
+    const cs = convertWallClock(refDate, timePart, fromTz, toTz);
+    const ce = convertWallClock(refDate, endStr, fromTz, toTz);
+    const shownDate = isWeekdayKey(date) ? isoToWeekdayKey(cs.date) : cs.date;
+    return `${formatDateJa(shownDate, locale)} ${cs.hhmm}${sep}${ce.hhmm}`;
   }
   return `${formatDateJa(date, locale)} ${timePart}${sep}${endStr}`;
 }
@@ -572,27 +642,38 @@ export function computeSlotAggregates(
   const map = new Map<string, SlotAggregate>();
 
   for (const key of keySet) {
-    const date = key.slice(0, 10);
+    const date = extractSlotDatePart(key);
+    const preferred: PollResponse[] = [];
     const ok: PollResponse[] = [];
     const maybe: PollResponse[] = [];
     const unavailable: PollResponse[] = [];
 
     for (const r of event.responses) {
       const m = r.marks[key];
-      if (m === 'ok') ok.push(r);
-      else if (m === 'maybe') maybe.push(r);
-      else unavailable.push(r);
+      if (m === 'preferred') {
+        preferred.push(r);
+        ok.push(r);
+      } else if (m === 'ok') {
+        ok.push(r);
+      } else if (m === 'maybe') {
+        maybe.push(r);
+      } else {
+        unavailable.push(r);
+      }
     }
 
-    const score = ok.length + maybe.length * 0.45;
-    const ratio = totalRespondents > 0 ? score / totalRespondents : 0;
+    // preferred counts as full OK plus a tie-breaker preference bonus (+0.12)
+    const score = ok.length + preferred.length * 0.12 + maybe.length * 0.45;
+    const ratio = totalRespondents > 0 ? Math.min(1, (ok.length + maybe.length * 0.45) / totalRespondents) : 0;
 
     map.set(key, {
       key,
       date,
+      preferred,
       ok,
       maybe,
       unavailable,
+      preferredCount: preferred.length,
       okCount: ok.length,
       maybeCount: maybe.length,
       totalAvailable: ok.length + maybe.length,
@@ -735,9 +816,13 @@ export function getTopCandidateBlocks(
       let displayDate = formatDateShortJa(date, locale);
       let displayRange = `${startStr}${sep}${endStr}`;
       if (fromTz !== toTz) {
-        const cs = convertWallClock(date, startStr, fromTz, toTz);
-        const ce = convertWallClock(date, endStr, fromTz, toTz);
-        displayDate = formatDateShortJa(cs.date, locale);
+        const refDate = isWeekdayKey(date) ? weekdayKeyToRefIso(date) : date;
+        const cs = convertWallClock(refDate, startStr, fromTz, toTz);
+        const ce = convertWallClock(refDate, endStr, fromTz, toTz);
+        displayDate = formatDateShortJa(
+          isWeekdayKey(date) ? isoToWeekdayKey(cs.date) : cs.date,
+          locale,
+        );
         displayRange = `${cs.hhmm}${sep}${ce.hhmm}`;
       }
       blocks.push({
@@ -748,8 +833,10 @@ export function getTopCandidateBlocks(
         shortTimeLabel: displayRange,
         startMinute: run.startMin,
         endMinute: run.endMin,
+        preferred: run.agg.preferred,
         ok: run.agg.ok,
         maybe: run.agg.maybe,
+        preferredCount: run.agg.preferredCount,
         okCount: run.agg.okCount,
         maybeCount: run.agg.maybeCount,
         totalAvailable: run.agg.totalAvailable,
@@ -786,6 +873,9 @@ export function getTopCandidateBlocks(
   return blocks
     .sort((a, b) => {
       if (b.okCount !== a.okCount) return b.okCount - a.okCount;
+      if ((b.preferredCount ?? 0) !== (a.preferredCount ?? 0)) {
+        return (b.preferredCount ?? 0) - (a.preferredCount ?? 0);
+      }
       if (b.totalAvailable !== a.totalAvailable) return b.totalAvailable - a.totalAvailable;
       const durA = (a.endMinute ?? 0) - (a.startMinute ?? 0);
       const durB = (b.endMinute ?? 0) - (b.startMinute ?? 0);
@@ -795,20 +885,169 @@ export function getTopCandidateBlocks(
     .slice(0, limit);
 }
 
+/**
+ * Sliding-window contiguous duration finder for 'time' polls.
+ * Finds the best contiguous N-minute blocks where each counted person is available across EVERY slot in the window.
+ */
+export function getTopDurationBlocks(
+  event: PollEvent,
+  durationMinutes: number,
+  limit = 5,
+  locale: Locale = 'ja',
+  displayTimeZone?: string,
+  requiredMemberIds?: Set<string>,
+): { blocks: CandidateBlock[]; qualifyingSlotScores: Map<string, number> } {
+  const qualifyingSlotScores = new Map<string, number>();
+  if (event.granularity !== 'time' || durationMinutes <= 0) {
+    return { blocks: [], qualifyingSlotScores };
+  }
+
+  const step = event.timeConfig.stepMinutes || 60;
+  const slotsNeeded = Math.max(1, Math.ceil(durationMinutes / step));
+  const rows = buildTimeRows('time', event.timeConfig, locale);
+  const sep = formatRangeSeparator(locale);
+  const fromTz = event.timeZone || 'Asia/Tokyo';
+  const toTz = displayTimeZone || fromTz;
+  const totalResp = event.responses.length;
+
+  const blocks: CandidateBlock[] = [];
+
+  for (const date of event.candidateDates) {
+    for (let i = 0; i <= rows.length - slotsNeeded; i++) {
+      const slice = rows.slice(i, i + slotsNeeded);
+      const keys = slice.map((r) => makeSlotKey('time', date, r.id));
+
+      const preferred: PollResponse[] = [];
+      const ok: PollResponse[] = [];
+      const maybe: PollResponse[] = [];
+
+      for (const resp of event.responses) {
+        let allPreferred = true;
+        let allOk = true;
+        let allAvail = true;
+        for (const k of keys) {
+          const m = resp.marks[k];
+          if (m !== 'preferred') allPreferred = false;
+          if (m !== 'ok' && m !== 'preferred') allOk = false;
+          if (!m) {
+            allAvail = false;
+            break;
+          }
+        }
+        if (!allAvail) continue;
+        if (allOk) {
+          ok.push(resp);
+          if (allPreferred) preferred.push(resp);
+        } else {
+          maybe.push(resp);
+        }
+      }
+
+      if (requiredMemberIds && requiredMemberIds.size > 0) {
+        const okIds = new Set(ok.map((r) => r.id));
+        let allReq = true;
+        for (const reqId of requiredMemberIds) {
+          if (!okIds.has(reqId)) {
+            allReq = false;
+            break;
+          }
+        }
+        if (!allReq) continue;
+      }
+
+      const totalAvailable = ok.length + maybe.length;
+      if (totalAvailable === 0) continue;
+
+      const score = ok.length + preferred.length * 0.12 + maybe.length * 0.45;
+      const ratio = totalResp > 0 ? Math.min(1, (ok.length + maybe.length * 0.45) / totalResp) : 0;
+      for (const k of keys) {
+        const prev = qualifyingSlotScores.get(k) ?? 0;
+        if (ratio > prev) qualifyingSlotScores.set(k, ratio);
+      }
+
+      const startMin = slice[0].startMinute ?? 0;
+      const endMin = slice[slice.length - 1].endMinute ?? startMin + slotsNeeded * step;
+      const startStr = minutesToHHMM(startMin);
+      const endStr = minutesToHHMM(endMin);
+      const id = keys.length === 1 ? keys[0] : `${date}T${startStr}~${endStr}`;
+
+      let displayDate = formatDateShortJa(date, locale);
+      let displayRange = `${startStr}${sep}${endStr}`;
+      if (fromTz !== toTz) {
+        const refDate = isWeekdayKey(date) ? weekdayKeyToRefIso(date) : date;
+        const cs = convertWallClock(refDate, startStr, fromTz, toTz);
+        const ce = convertWallClock(refDate, endStr, fromTz, toTz);
+        displayDate = formatDateShortJa(
+          isWeekdayKey(date) ? isoToWeekdayKey(cs.date) : cs.date,
+          locale,
+        );
+        displayRange = `${cs.hhmm}${sep}${ce.hhmm}`;
+      }
+
+      blocks.push({
+        id,
+        date,
+        slotKeys: keys,
+        label: `${displayDate} ${displayRange}`,
+        shortTimeLabel: displayRange,
+        startMinute: startMin,
+        endMinute: endMin,
+        preferred,
+        ok,
+        maybe,
+        preferredCount: preferred.length,
+        okCount: ok.length,
+        maybeCount: maybe.length,
+        totalAvailable,
+        score,
+      });
+    }
+  }
+
+  blocks.sort((a, b) => {
+    if (b.okCount !== a.okCount) return b.okCount - a.okCount;
+    if ((b.preferredCount ?? 0) !== (a.preferredCount ?? 0)) {
+      return (b.preferredCount ?? 0) - (a.preferredCount ?? 0);
+    }
+    if (b.totalAvailable !== a.totalAvailable) return b.totalAvailable - a.totalAvailable;
+    return a.id.localeCompare(b.id);
+  });
+
+  // Deduplicate overlapping windows that have identical dates and lower/equal counts when picking top N
+  const picked: CandidateBlock[] = [];
+  for (const cand of blocks) {
+    if (picked.length >= limit) break;
+    const overlapsBetter = picked.some(
+      (p) =>
+        p.date === cand.date &&
+        (p.startMinute ?? 0) < (cand.endMinute ?? 0) &&
+        (cand.startMinute ?? 0) < (p.endMinute ?? 0) &&
+        p.okCount >= cand.okCount,
+    );
+    if (!overlapsBetter) picked.push(cand);
+  }
+
+  return { blocks: picked, qualifyingSlotScores };
+}
+
 function parseCalendarRange(
   event: PollEvent,
   slotKey: string,
-): { allDay: boolean; start: string; end: string; fileTag: string } {
+): { allDay: boolean; start: string; end: string; isoStart: string; isoEnd: string; fileTag: string; recurring: boolean } {
+  const rawDate = extractSlotDatePart(slotKey);
+  const recurring = isWeekdayKey(rawDate);
+  const resolvedIso = recurring ? nextDateForWeekdayKey(rawDate) : rawDate;
+
   if (event.granularity === 'date') {
-    const { year, month, day } = parseIsoDate(slotKey);
+    const { year, month, day } = parseIsoDate(resolvedIso);
     const start = `${year}${pad2(month)}${pad2(day)}`;
     const next = new Date(year, month - 1, day + 1);
     const end = `${next.getFullYear()}${pad2(next.getMonth() + 1)}${pad2(next.getDate())}`;
-    return { allDay: true, start, end, fileTag: slotKey };
+    const isoEnd = toIsoDate(next.getFullYear(), next.getMonth() + 1, next.getDate());
+    return { allDay: true, start, end, isoStart: resolvedIso, isoEnd, fileTag: resolvedIso, recurring };
   }
 
-  const date = slotKey.slice(0, 10);
-  const { year, month, day } = parseIsoDate(date);
+  const { year, month, day } = parseIsoDate(resolvedIso);
   const ymd = `${year}${pad2(month)}${pad2(day)}`;
 
   let startMin: number | undefined;
@@ -817,7 +1056,7 @@ function parseCalendarRange(
   if (event.granularity === 'custom') {
     const [, cid] = slotKey.split('#');
     const slot = event.timeConfig.customSlots?.find(
-      (s) => s.id === cid && s.date === date,
+      (s) => s.id === cid && s.date === rawDate,
     );
     if (slot?.start) {
       startMin = hhmmToMinutes(slot.start);
@@ -845,15 +1084,20 @@ function parseCalendarRange(
   if (startMin === undefined || endMin === undefined) {
     const next = new Date(year, month - 1, day + 1);
     const end = `${next.getFullYear()}${pad2(next.getMonth() + 1)}${pad2(next.getDate())}`;
-    return { allDay: true, start: ymd, end, fileTag: date };
+    const isoEnd = toIsoDate(next.getFullYear(), next.getMonth() + 1, next.getDate());
+    return { allDay: true, start: ymd, end, isoStart: resolvedIso, isoEnd, fileTag: resolvedIso, recurring };
   }
 
   const fmtTime = (mins: number) => `${pad2(Math.floor(mins / 60))}${pad2(mins % 60)}00`;
+  const fmtIsoTime = (mins: number) => `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}:00`;
   return {
     allDay: false,
     start: `${ymd}T${fmtTime(startMin)}`,
     end: `${ymd}T${fmtTime(endMin)}`,
-    fileTag: `${date}_${pad2(Math.floor(startMin / 60))}${pad2(startMin % 60)}`,
+    isoStart: `${resolvedIso}T${fmtIsoTime(startMin)}`,
+    isoEnd: `${resolvedIso}T${fmtIsoTime(endMin)}`,
+    fileTag: `${resolvedIso}_${pad2(Math.floor(startMin / 60))}${pad2(startMin % 60)}`,
+    recurring,
   };
 }
 
@@ -867,19 +1111,38 @@ export function buildGoogleCalendarUrl(event: PollEvent, slotKey: string): strin
     details: event.description,
     ctz: tz,
   });
+  if (event.location) params.set('location', event.location);
+  if (range.recurring) params.set('recur', 'RRULE:FREQ=WEEKLY');
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+export function buildOutlookCalendarUrl(event: PollEvent, slotKey: string): string {
+  const range = parseCalendarRange(event, slotKey);
+  const params = new URLSearchParams({
+    path: '/calendar/action/compose',
+    rru: 'addevent',
+    subject: event.title,
+    startdt: range.isoStart,
+    enddt: range.isoEnd,
+    body: event.description,
+  });
+  if (range.allDay) params.set('allday', 'true');
+  if (event.location) params.set('location', event.location);
+  return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
+}
+
+function escapeIcsText(s: string): string {
+  return s
+    .replace(/\\/g, '\\\\')
+    .replace(/\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;');
 }
 
 export function downloadIcsFile(event: PollEvent, slotKey: string): void {
   const range = parseCalendarRange(event, slotKey);
   const tz = event.timeZone || 'Asia/Tokyo';
   const uid = `${range.fileTag}-${Math.random().toString(36).slice(2, 8)}@norn.lingmulongtai.dev`;
-  const esc = (s: string) =>
-    s
-      .replace(/\\/g, '\\\\')
-      .replace(/\n/g, '\\n')
-      .replace(/,/g, '\\,')
-      .replace(/;/g, '\\;');
 
   const dtLines = range.allDay
     ? [`DTSTART;VALUE=DATE:${range.start}`, `DTEND;VALUE=DATE:${range.end}`]
@@ -888,20 +1151,22 @@ export function downloadIcsFile(event: PollEvent, slotKey: string): void {
         `DTEND;TZID=${tz}:${range.end}`,
       ];
 
-  const ics = [
+  const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//norn//Schedule//JA',
     'BEGIN:VEVENT',
     `UID:${uid}`,
     ...dtLines,
-    `SUMMARY:${esc(event.title)}`,
-    `DESCRIPTION:${esc(event.description)}`,
+    ...(range.recurring ? ['RRULE:FREQ=WEEKLY'] : []),
+    `SUMMARY:${escapeIcsText(event.title)}`,
+    `DESCRIPTION:${escapeIcsText(event.description)}`,
+    ...(event.location ? [`LOCATION:${escapeIcsText(event.location)}`] : []),
     'END:VEVENT',
     'END:VCALENDAR',
-  ].join('\r\n');
+  ];
 
-  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -910,6 +1175,120 @@ export function downloadIcsFile(event: PollEvent, slotKey: string): void {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/** Export a respondent's OK/preferred slots as tentative "[仮]" calendar holds (.ics) */
+export function downloadTentativeHoldsIcs(
+  event: PollEvent,
+  marks: Record<string, string>,
+  prefix = '[仮]',
+): number {
+  const okKeys = Object.entries(marks)
+    .filter(([, v]) => v === 'ok' || v === 'preferred')
+    .map(([k]) => k)
+    .sort();
+  if (okKeys.length === 0) return 0;
+
+  const tz = event.timeZone || 'Asia/Tokyo';
+  const vevents: string[] = [];
+
+  for (const key of okKeys.slice(0, 40)) {
+    const range = parseCalendarRange(event, key);
+    const uid = `hold-${range.fileTag}-${Math.random().toString(36).slice(2, 7)}@norn.lingmulongtai.dev`;
+    const dtLines = range.allDay
+      ? [`DTSTART;VALUE=DATE:${range.start}`, `DTEND;VALUE=DATE:${range.end}`]
+      : [`DTSTART;TZID=${tz}:${range.start}`, `DTEND;TZID=${tz}:${range.end}`];
+    vevents.push(
+      [
+        'BEGIN:VEVENT',
+        `UID:${uid}`,
+        ...dtLines,
+        ...(range.recurring ? ['RRULE:FREQ=WEEKLY'] : []),
+        'STATUS:TENTATIVE',
+        `SUMMARY:${escapeIcsText(`${prefix} ${event.title}`)}`,
+        `DESCRIPTION:${escapeIcsText(event.description)}`,
+        ...(event.location ? [`LOCATION:${escapeIcsText(event.location)}`] : []),
+        'END:VEVENT',
+      ].join('\r\n'),
+    );
+  }
+
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//norn//Schedule//JA',
+    ...vevents,
+    'END:VCALENDAR',
+  ].join('\r\n');
+
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${event.title.replace(/[\\/:*?"<>|]/g, '_')}_tentative.ics`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return vevents.length;
+}
+
+/** Format live countdown until deadline in the event's authored timezone */
+export function formatDeadlineCountdown(
+  deadline: string | null,
+  timeZone: string,
+  locale: Locale = 'ja',
+  nowMs = Date.now(),
+): { text: string; urgent: boolean; expired: boolean } | null {
+  if (!deadline) return null;
+  const datePart = deadline.slice(0, 10);
+  const timePart = deadline.length >= 16 && deadline[10] === 'T' ? deadline.slice(11, 16) : '23:59';
+  const targetMs = zonedWallClockToUtcMs(
+    datePart,
+    hhmmToMinutes(timePart),
+    timeZone || 'Asia/Tokyo',
+  );
+  const diffMs = targetMs - nowMs;
+
+  if (diffMs <= 0) {
+    return {
+      text: locale === 'ja' ? '締切済み' : 'Closed',
+      urgent: false,
+      expired: true,
+    };
+  }
+
+  const totalMins = Math.ceil(diffMs / 60000);
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+
+  if (days >= 2) {
+    return {
+      text: locale === 'ja' ? `あと ${days}日` : `${days}d left`,
+      urgent: false,
+      expired: false,
+    };
+  }
+  if (days === 1) {
+    return {
+      text: locale === 'ja' ? `あと 1日${hours > 0 ? `${hours}時間` : ''}` : `1d ${hours}h left`,
+      urgent: false,
+      expired: false,
+    };
+  }
+  if (hours >= 1) {
+    return {
+      text: locale === 'ja' ? `あと ${hours}時間${mins}分` : `${hours}h ${mins}m left`,
+      urgent: hours < 6,
+      expired: false,
+    };
+  }
+  return {
+    text: locale === 'ja' ? `あと ${mins}分` : `${mins}m left`,
+    urgent: true,
+    expired: false,
+  };
 }
 
 export function formatDeadlineJa(raw: string, locale: Locale = 'ja'): string {

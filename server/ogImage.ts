@@ -72,8 +72,18 @@ async function loadSubsetFont(
 }
 
 const DOW_JA = ['日', '月', '火', '水', '木', '金', '土'] as const;
+const WEEKDAY_KEY_JA: Record<string, string> = {
+  'dow:1': '毎週月曜',
+  'dow:2': '毎週火曜',
+  'dow:3': '毎週水曜',
+  'dow:4': '毎週木曜',
+  'dow:5': '毎週金曜',
+  'dow:6': '毎週土曜',
+  'dow:7': '毎週日曜',
+};
 
 function formatDateShort(iso: string): string {
+  if (WEEKDAY_KEY_JA[iso]) return WEEKDAY_KEY_JA[iso];
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   if (!y || !m || !d) return iso;
   const dow = DOW_JA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];

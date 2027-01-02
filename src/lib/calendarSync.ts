@@ -4,8 +4,10 @@ import {
   getAllValidSlotKeys,
   getMonthDates,
   hhmmToMinutes,
+  isWeekdayKey,
   makeSlotKey,
   minutesToHHMM,
+  nextDateForWeekdayKey,
   parseIsoDate,
   zonedWallClockToUtcMs,
 } from './dates';
@@ -51,12 +53,17 @@ export function setCustomGoogleClientId(id: string): void {
   }
 }
 
+function resolveConcreteDateKey(dateKey: string): string {
+  return isWeekdayKey(dateKey) ? nextDateForWeekdayKey(dateKey) : dateKey;
+}
+
 /** Determine the [startMs, endMs] window covering an event's candidate dates (with margin). */
 export function getEventCalendarWindow(event: PollEvent): { startMs: number; endMs: number } {
-  const dates =
+  const rawDates =
     event.candidateDates.length > 0
       ? event.candidateDates
       : getMonthDates(event.defaultMonth);
+  const dates = rawDates.map(resolveConcreteDateKey).sort();
 
   const first = dates[0] ?? `${event.defaultMonth}-01`;
   const last = dates[dates.length - 1] ?? `${event.defaultMonth}-28`;
@@ -417,10 +424,11 @@ export function buildSampleCalendarEvents(
   locale: Locale = 'ja',
 ): ExternalCalendarEvent[] {
   const sampleSource = translate(locale, 'cal.sampleSourceLabel');
-  const dates =
+  const rawDates =
     event.candidateDates.length > 0
       ? event.candidateDates
       : getMonthDates(event.defaultMonth);
+  const dates = rawDates.map(resolveConcreteDateKey);
 
   const pick = (index: number) => dates[Math.min(index, Math.max(0, dates.length - 1))];
   const makeTimed = (
@@ -502,13 +510,15 @@ function getSlotTimeBounds(
 ): { startMs: number; endMs: number } | null {
   const tz = event.timeZone || 'Asia/Tokyo';
   if (event.granularity === 'date') {
-    const p = parseIsoDate(slotKey);
+    const concrete = resolveConcreteDateKey(slotKey);
+    const p = parseIsoDate(concrete);
     const startMs = new Date(p.year, p.month - 1, p.day, 0, 0, 0).getTime();
     return { startMs, endMs: startMs + 24 * 60 * 60 * 1000 };
   }
   if (event.granularity === 'custom') {
-    const [date, cid] = slotKey.split('#');
-    const slot = event.timeConfig.customSlots?.find((s) => s.id === cid && s.date === date);
+    const [rawDate, cid] = slotKey.split('#');
+    const date = resolveConcreteDateKey(rawDate);
+    const slot = event.timeConfig.customSlots?.find((s) => s.id === cid && s.date === rawDate);
     if (!slot?.start) {
       const p = parseIsoDate(date);
       const startMs = new Date(p.year, p.month - 1, p.day, 0, 0, 0).getTime();
@@ -522,7 +532,8 @@ function getSlotTimeBounds(
     };
   }
   if (event.granularity === 'period') {
-    const [date, pid] = slotKey.split('@');
+    const [rawDate, pid] = slotKey.split('@');
+    const date = resolveConcreteDateKey(rawDate);
     const period = event.timeConfig.periods.find((item) => item.id === pid);
     const startMin = period?.start ? hhmmToMinutes(period.start) : 9 * 60;
     const endMin = period?.end ? hhmmToMinutes(period.end) : startMin + 180;
@@ -531,9 +542,10 @@ function getSlotTimeBounds(
       endMs: zonedWallClockToUtcMs(date, endMin, tz),
     };
   }
-  // time mode: YYYY-MM-DDTHH:MM
-  const [date, hhmm] = slotKey.split('T');
+  // time mode: YYYY-MM-DDTHH:MM or dow:1THH:MM
+  const [rawDate, hhmm] = slotKey.split('T');
   if (!hhmm) return null;
+  const date = resolveConcreteDateKey(rawDate);
   const startMin = hhmmToMinutes(hhmm);
   const endMin = startMin + event.timeConfig.stepMinutes;
   return {

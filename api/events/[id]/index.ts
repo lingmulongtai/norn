@@ -3,6 +3,7 @@ import type {
   CoverCredit,
   ResultsVisibility,
   ScheduleGranularity,
+  ScheduleKind,
   TimeConfig,
 } from '../../../src/types.js';
 
@@ -49,6 +50,7 @@ export async function PATCH(request: Request): Promise<Response> {
       title: typeof body.title === 'string' ? body.title : undefined,
       description: typeof body.description === 'string' ? body.description : undefined,
       granularity: body.granularity as ScheduleGranularity | undefined,
+      scheduleKind: body.scheduleKind as ScheduleKind | undefined,
       timeConfig:
         body.timeConfig && typeof body.timeConfig === 'object'
           ? (body.timeConfig as Partial<TimeConfig>)
@@ -59,6 +61,21 @@ export async function PATCH(request: Request): Promise<Response> {
       defaultMonth: typeof body.defaultMonth === 'string' ? body.defaultMonth : undefined,
       timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
       allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : undefined,
+      allowPreferred:
+        typeof body.allowPreferred === 'boolean' ? body.allowPreferred : undefined,
+      location: typeof body.location === 'string' ? body.location : undefined,
+      expectedMembers: Array.isArray(body.expectedMembers)
+        ? body.expectedMembers.map(String)
+        : undefined,
+      maxVotesPerSlot:
+        body.maxVotesPerSlot === null || typeof body.maxVotesPerSlot === 'number'
+          ? body.maxVotesPerSlot
+          : undefined,
+      singleChoice: typeof body.singleChoice === 'boolean' ? body.singleChoice : undefined,
+      webhookUrl:
+        body.webhookUrl === null || typeof body.webhookUrl === 'string'
+          ? body.webhookUrl
+          : undefined,
       deadline:
         body.deadline === null || typeof body.deadline === 'string' ? body.deadline : undefined,
       closed: typeof body.closed === 'boolean' ? body.closed : undefined,

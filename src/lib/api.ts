@@ -1,11 +1,13 @@
 import type {
   Availability,
   CoverCredit,
+  PollComment,
   PollEvent,
   PollResponse,
   PollSummary,
   ResultsVisibility,
   ScheduleGranularity,
+  ScheduleKind,
   TimeConfig,
 } from '../types';
 import type { StockPhotoResult } from './covers';
@@ -85,11 +87,18 @@ export async function createEventApi(payload: {
   title: string;
   description: string;
   granularity: ScheduleGranularity;
+  scheduleKind?: ScheduleKind;
   timeConfig: TimeConfig;
   candidateDates: string[];
   defaultMonth: string;
   timeZone: string;
   allowMaybe: boolean;
+  allowPreferred?: boolean;
+  location?: string;
+  expectedMembers?: string[];
+  maxVotesPerSlot?: number | null;
+  singleChoice?: boolean;
+  webhookUrl?: string | null;
   deadline: string | null;
   resultsVisibility: ResultsVisibility;
   allowMultipleResponses: boolean;
@@ -174,11 +183,18 @@ export async function updateEventApi(
     title?: string;
     description?: string;
     granularity?: ScheduleGranularity;
+    scheduleKind?: ScheduleKind;
     timeConfig?: TimeConfig;
     candidateDates?: string[];
     defaultMonth?: string;
     timeZone?: string;
     allowMaybe?: boolean;
+    allowPreferred?: boolean;
+    location?: string;
+    expectedMembers?: string[];
+    maxVotesPerSlot?: number | null;
+    singleChoice?: boolean;
+    webhookUrl?: string | null;
     deadline?: string | null;
     closed?: boolean;
     decidedSlot?: string | null;
@@ -195,6 +211,46 @@ export async function updateEventApi(
     headers: payload.creatorToken ? { 'X-Creator-Token': payload.creatorToken } : undefined,
     body: JSON.stringify(payload),
   });
+}
+
+export async function postCommentApi(
+  eventId: string,
+  payload: {
+    author: string;
+    body: string;
+    creatorToken?: string;
+    organizerPasscode?: string;
+  },
+): Promise<{ event: PollEvent; comment: PollComment }> {
+  const headers: Record<string, string> = {};
+  if (payload.creatorToken) headers['X-Creator-Token'] = payload.creatorToken;
+  if (payload.organizerPasscode) headers['X-Organizer-Passcode'] = payload.organizerPasscode;
+  return requestJson<{ event: PollEvent; comment: PollComment }>(
+    `/api/events/${encodeURIComponent(eventId)}/comments`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function deleteCommentApi(
+  eventId: string,
+  commentId: string,
+  auth?: { creatorToken?: string; organizerPasscode?: string },
+): Promise<{ event: PollEvent }> {
+  const headers: Record<string, string> = {};
+  if (auth?.creatorToken) headers['X-Creator-Token'] = auth.creatorToken;
+  if (auth?.organizerPasscode) headers['X-Organizer-Passcode'] = auth.organizerPasscode;
+  return requestJson<{ event: PollEvent }>(
+    `/api/events/${encodeURIComponent(eventId)}/comments/${encodeURIComponent(commentId)}`,
+    {
+      method: 'DELETE',
+      headers,
+      body: JSON.stringify(auth ?? {}),
+    },
+  );
 }
 
 export async function uploadCoverImageApi(

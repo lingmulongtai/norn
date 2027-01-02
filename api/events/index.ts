@@ -4,6 +4,7 @@ import type {
   CoverCredit,
   ResultsVisibility,
   ScheduleGranularity,
+  ScheduleKind,
   TimeConfig,
 } from '../../src/types.js';
 
@@ -40,6 +41,7 @@ export async function POST(request: Request): Promise<Response> {
       title: String(body.title ?? ''),
       description: typeof body.description === 'string' ? body.description : '',
       granularity: body.granularity as ScheduleGranularity | undefined,
+      scheduleKind: body.scheduleKind as ScheduleKind | undefined,
       timeConfig:
         body.timeConfig && typeof body.timeConfig === 'object'
           ? (body.timeConfig as Partial<TimeConfig>)
@@ -48,6 +50,20 @@ export async function POST(request: Request): Promise<Response> {
       defaultMonth: String(body.defaultMonth ?? new Date().toISOString().slice(0, 7)),
       timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
       allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : true,
+      allowPreferred: typeof body.allowPreferred === 'boolean' ? body.allowPreferred : false,
+      location: typeof body.location === 'string' ? body.location : undefined,
+      expectedMembers: Array.isArray(body.expectedMembers)
+        ? body.expectedMembers.map(String)
+        : undefined,
+      maxVotesPerSlot:
+        body.maxVotesPerSlot === null || typeof body.maxVotesPerSlot === 'number'
+          ? body.maxVotesPerSlot
+          : undefined,
+      singleChoice: typeof body.singleChoice === 'boolean' ? body.singleChoice : false,
+      webhookUrl:
+        body.webhookUrl === null || typeof body.webhookUrl === 'string'
+          ? body.webhookUrl
+          : undefined,
       deadline:
         body.deadline === null || typeof body.deadline === 'string' ? body.deadline : null,
       resultsVisibility: body.resultsVisibility as ResultsVisibility | undefined,
@@ -63,6 +79,9 @@ export async function POST(request: Request): Promise<Response> {
           : null,
       passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
     });
+    if ('error' in created) {
+      return json({ error: created.error }, created.status);
+    }
     return json(created, 201);
   } catch (err) {
     return json({ error: err instanceof Error ? err.message : 'Failed to create event' }, 500);

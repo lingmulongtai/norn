@@ -7,7 +7,9 @@ import { searchStockCoverPhotos, trackUnsplashDownload } from './server/coverSea
 import { renderOgImageResponse } from './server/ogImage';
 import { NON_CORS_STOCK_HOSTS } from './src/lib/covers';
 import {
+  addComment,
   createEvent,
+  deleteComment,
   deleteEvent,
   deleteResponse,
   fetchIcsUrlSafe,
@@ -17,9 +19,11 @@ import {
   upsertResponse,
 } from './server/store';
 import type {
+  Availability,
   CoverCredit,
   ResultsVisibility,
   ScheduleGranularity,
+  ScheduleKind,
   TimeConfig,
 } from './src/types';
 
@@ -202,6 +206,7 @@ function localApiPlugin(): Plugin {
             title: String(body.title ?? ''),
             description: typeof body.description === 'string' ? body.description : '',
             granularity: body.granularity as ScheduleGranularity | undefined,
+            scheduleKind: body.scheduleKind as ScheduleKind | undefined,
             timeConfig:
               body.timeConfig && typeof body.timeConfig === 'object'
                 ? (body.timeConfig as Partial<TimeConfig>)
@@ -212,6 +217,21 @@ function localApiPlugin(): Plugin {
             defaultMonth: String(body.defaultMonth ?? new Date().toISOString().slice(0, 7)),
             timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
             allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : true,
+            allowPreferred:
+              typeof body.allowPreferred === 'boolean' ? body.allowPreferred : false,
+            location: typeof body.location === 'string' ? body.location : undefined,
+            expectedMembers: Array.isArray(body.expectedMembers)
+              ? body.expectedMembers.map(String)
+              : undefined,
+            maxVotesPerSlot:
+              body.maxVotesPerSlot === null || typeof body.maxVotesPerSlot === 'number'
+                ? body.maxVotesPerSlot
+                : undefined,
+            singleChoice: typeof body.singleChoice === 'boolean' ? body.singleChoice : false,
+            webhookUrl:
+              body.webhookUrl === null || typeof body.webhookUrl === 'string'
+                ? body.webhookUrl
+                : undefined,
             deadline:
               body.deadline === null || typeof body.deadline === 'string'
                 ? body.deadline
@@ -232,6 +252,10 @@ function localApiPlugin(): Plugin {
                 : null,
             passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
           });
+          if ('error' in created) {
+            sendJson(res, created.status, { error: created.error });
+            return;
+          }
           sendJson(res, 201, created);
           return;
         }
@@ -259,6 +283,7 @@ function localApiPlugin(): Plugin {
             title: typeof body.title === 'string' ? body.title : undefined,
             description: typeof body.description === 'string' ? body.description : undefined,
             granularity: body.granularity as ScheduleGranularity | undefined,
+            scheduleKind: body.scheduleKind as ScheduleKind | undefined,
             timeConfig:
               body.timeConfig && typeof body.timeConfig === 'object'
                 ? (body.timeConfig as Partial<TimeConfig>)
@@ -270,6 +295,22 @@ function localApiPlugin(): Plugin {
               typeof body.defaultMonth === 'string' ? body.defaultMonth : undefined,
             timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
             allowMaybe: typeof body.allowMaybe === 'boolean' ? body.allowMaybe : undefined,
+            allowPreferred:
+              typeof body.allowPreferred === 'boolean' ? body.allowPreferred : undefined,
+            location: typeof body.location === 'string' ? body.location : undefined,
+            expectedMembers: Array.isArray(body.expectedMembers)
+              ? body.expectedMembers.map(String)
+              : undefined,
+            maxVotesPerSlot:
+              body.maxVotesPerSlot === null || typeof body.maxVotesPerSlot === 'number'
+                ? body.maxVotesPerSlot
+                : undefined,
+            singleChoice:
+              typeof body.singleChoice === 'boolean' ? body.singleChoice : undefined,
+            webhookUrl:
+              body.webhookUrl === null || typeof body.webhookUrl === 'string'
+                ? body.webhookUrl
+                : undefined,
             deadline:
               body.deadline === null || typeof body.deadline === 'string'
                 ? body.deadline
@@ -330,7 +371,7 @@ function localApiPlugin(): Plugin {
             comment: typeof body.comment === 'string' ? body.comment : '',
             marks:
               body.marks && typeof body.marks === 'object'
-                ? (body.marks as Record<string, 'ok' | 'maybe'>)
+                ? (body.marks as Record<string, Availability>)
                 : {},
             editToken:
               typeof body.editToken === 'string'
@@ -376,6 +417,52 @@ function localApiPlugin(): Plugin {
                 : readHeader(req, 'x-edit-token'),
             responsePasscode:
               typeof body.responsePasscode === 'string' ? body.responsePasscode : undefined,
+            creatorToken:
+              typeof body.creatorToken === 'string'
+                ? body.creatorToken
+                : readHeader(req, 'x-creator-token'),
+            organizerPasscode:
+              typeof body.organizerPasscode === 'string'
+                ? body.organizerPasscode
+                : readHeader(req, 'x-organizer-passcode'),
+          });
+          if ('error' in result) {
+            sendJson(res, result.status, { error: result.error, code: result.code });
+            return;
+          }
+          sendJson(res, 200, result);
+          return;
+        }
+
+        const commentListMatch = pathname.match(/^\/api\/events\/([a-zA-Z0-9_-]+)\/comments$/);
+        if (commentListMatch && method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = await addComment(commentListMatch[1], {
+            author: String(body.author ?? ''),
+            body: String(body.body ?? ''),
+            creatorToken:
+              typeof body.creatorToken === 'string'
+                ? body.creatorToken
+                : readHeader(req, 'x-creator-token'),
+            organizerPasscode:
+              typeof body.organizerPasscode === 'string'
+                ? body.organizerPasscode
+                : readHeader(req, 'x-organizer-passcode'),
+          });
+          if ('error' in result) {
+            sendJson(res, result.status, { error: result.error, code: result.code });
+            return;
+          }
+          sendJson(res, 201, result);
+          return;
+        }
+
+        const commentItemMatch = pathname.match(
+          /^\/api\/events\/([a-zA-Z0-9_-]+)\/comments\/([a-zA-Z0-9_-]+)$/,
+        );
+        if (commentItemMatch && method === 'DELETE') {
+          const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
+          const result = await deleteComment(commentItemMatch[1], commentItemMatch[2], {
             creatorToken:
               typeof body.creatorToken === 'string'
                 ? body.creatorToken
