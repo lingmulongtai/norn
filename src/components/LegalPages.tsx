@@ -24,6 +24,8 @@ interface PrivacyCopy {
   s2Item2Body: string;
   s2Item3Title: string;
   s2Item3Body: string;
+  s2Item4Title: string;
+  s2Item4Body: string;
   s3Heading: string;
   s3Before: string;
   s3After: string;
@@ -43,7 +45,7 @@ interface PrivacyCopy {
 const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
   ja: {
     title: 'プライバシーポリシー',
-    updated: '最終更新日：2026年12月31日 · 運営：lingmulongtai（norn）',
+    updated: '最終更新日：2027年1月2日 · 運営：lingmulongtai（norn）',
     s1Heading: '1. 取得する情報と利用目的',
     s1Intro:
       'norn（以下「本サービス」、URL: https://norn.lingmulongtai.dev）は、アカウント登録不要で利用できるグループ日程調整・スケジューリング Web アプリです。本サービスが取り扱う情報は以下のとおりです。',
@@ -66,6 +68,9 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
     s2Item3Title: '広告・AI 学習への不使用',
     s2Item3Body:
       '：Google ユーザーデータを広告配信、マーケティング、データブローカーへの提供、または汎用 AI／機械学習モデルの学習に利用することは一切ありません。',
+    s2Item4Title: 'セキュリティ保護策と保持期間',
+    s2Item4Body:
+      '：Google Calendar API との通信はすべて利用者のブラウザから Google へ直接 HTTPS／TLS で暗号化送信されます。取得した短命の OAuth アクセストークンおよび予定データはブラウザのメモリ内のみに保持され、Cookie・localStorage・サーバーログ・データベースへ永続保存されることは一切ありません（サーバー側からのアクセス不可）。永続保持期間はゼロであり、「解除」ボタンの押下またはタブを閉じた時点で即座に破棄され、アクセストークンも短時間（通常約1時間）で自動失効します。',
     s3Heading: '3. iCal URL / .ics ファイル読み込みについて',
     s3Before: 'iCal URL 連携ではブラウザの CORS 制約を回避するため本サービスのプロキシ（',
     s3After:
@@ -85,7 +90,7 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
   },
   en: {
     title: 'Privacy Policy',
-    updated: 'Last updated: December 31, 2026 · Operated by lingmulongtai (norn)',
+    updated: 'Last updated: January 2, 2027 · Operated by lingmulongtai (norn)',
     s1Heading: '1. Information We Collect & Purpose of Use',
     s1Intro:
       'norn (https://norn.lingmulongtai.dev) is a no-sign-up group scheduling web application. The data handled by norn is strictly limited to the following:',
@@ -108,6 +113,9 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
     s2Item3Title: 'No Advertising or AI Training',
     s2Item3Body:
       ': Google user data is never used for advertising, marketing, data brokerage, or training generalized AI / machine learning models.',
+    s2Item4Title: 'Security Safeguards & Retention',
+    s2Item4Body:
+      ': All Google Calendar API requests are encrypted in transit via HTTPS/TLS directly between your browser and Google. Short-lived OAuth access tokens and fetched events are held strictly in browser memory and are never persisted to cookies, localStorage, server logs, or databases, eliminating backend storage and staff access. Persistent retention is zero: data is discarded immediately when you click "Clear" or close the browser tab, and the OAuth access token expires automatically (typically within ~1 hour).',
     s3Heading: '3. iCal URLs & Local .ics Files',
     s3Before: 'To bypass browser CORS restrictions when loading an iCal URL, norn relays the calendar text through ',
     s3After:
@@ -127,7 +135,7 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
   },
   zh: {
     title: '隐私政策',
-    updated: '最后更新：2026年12月31日 · 运营：lingmulongtai（norn）',
+    updated: '最后更新：2027年1月2日 · 运营：lingmulongtai（norn）',
     s1Heading: '1. 收集的信息与使用目的',
     s1Intro:
       'norn（https://norn.lingmulongtai.dev）是一款免注册群组日程协调 Web 应用。本服务处理的数据仅限于以下内容：',
@@ -148,6 +156,9 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
       '：获取的访问令牌和日程数据仅在你的浏览器内存中临时处理，绝不会上传、保存至 norn 服务器或共享给其他参与者及第三方。关闭页面或点击“清除”即刻销毁。',
     s2Item3Title: '不用于广告或 AI 训练',
     s2Item3Body: '：绝不会将 Google 用户数据用于广告投放、营销、数据交易或通用 AI/机器学习模型训练。',
+    s2Item4Title: '安全保护措施与保留期限',
+    s2Item4Body:
+      '：所有 Google Calendar API 请求均由浏览器直接通过 HTTPS/TLS 加密连接发送至 Google。短期 OAuth 访问令牌与行程数据仅驻留在浏览器内存中，绝不会写入 Cookie、localStorage、服务器日志或数据库，服务器端无权访问。持久化保留时间为零：点击“清除”或关闭标签页时立即销毁，访问令牌也会自动过期（通常约 1 小时）。',
     s3Heading: '3. iCal URL 与本地 .ics 文件',
     s3Before: '为解决浏览器 CORS 限制，iCal URL 会通过 ',
     s3After: ' 转发文本，服务器绝不记录或存储日程内容。本地 .ics 文件完全在浏览器内解析。',
@@ -165,7 +176,7 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
   },
   'zh-TW': {
     title: '隱私權政策',
-    updated: '最後更新：2026年12月31日 · 營運：lingmulongtai（norn）',
+    updated: '最後更新：2027年1月2日 · 營運：lingmulongtai（norn）',
     s1Heading: '1. 蒐集的資訊與使用目的',
     s1Intro:
       'norn（https://norn.lingmulongtai.dev）是一款免註冊群組日程協調 Web 應用。本服務處理的資料僅限於以下項目：',
@@ -186,6 +197,9 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
       '：取得的存取權杖與行程資料僅於你的瀏覽器記憶體內暫時處理，絕不會上傳、儲存至 norn 伺服器或分享給其他參與者及第三方。關閉分頁或按下「清除」即刻銷毀。',
     s2Item3Title: '不用於廣告或 AI 訓練',
     s2Item3Body: '：絕不會將 Google 使用者資料用於廣告投放、行銷、資料交易或通用 AI/機器學習模型訓練。',
+    s2Item4Title: '安全保護措施與保留期間',
+    s2Item4Body:
+      '：所有 Google Calendar API 請求皆由瀏覽器直接透過 HTTPS/TLS 加密傳送至 Google。短期 OAuth 存取權杖與行程資料僅存於瀏覽器記憶體內，絕不寫入 Cookie、localStorage、伺服器日誌或資料庫，伺服器端無法存取。永久保留期間為零：點擊「清除」或關閉分頁即刻銷毀，存取權杖亦會自動失效（通常約 1 小時）。',
     s3Heading: '3. iCal URL 與本機 .ics 檔案',
     s3Before: '為克服瀏覽器 CORS 限制，iCal URL 會透過 ',
     s3After: ' 中繼文字內容，伺服器絕不記錄或保存行程資料。本機 .ics 檔案完全在瀏覽器內解析。',
@@ -203,7 +217,7 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
   },
   ko: {
     title: '개인정보 처리방침',
-    updated: '최종 수정일: 2026년 12월 31일 · 운영: lingmulongtai (norn)',
+    updated: '최종 수정일: 2027년 1월 2일 · 운영: lingmulongtai (norn)',
     s1Heading: '1. 수집하는 정보 및 이용 목적',
     s1Intro:
       'norn(https://norn.lingmulongtai.dev)은 회원가입 없이 사용하는 그룹 일정 조율 웹 앱입니다. 본 서비스가 다루는 정보는 아래와 같습니다.',
@@ -226,6 +240,9 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
     s2Item3Title: '광고 및 AI 학습 미사용',
     s2Item3Body:
       ': Google 사용자 데이터를 광고, 마케팅, 데이터 중개 또는 범용 AI/머신러닝 모델 학습에 절대 사용하지 않습니다.',
+    s2Item4Title: '보안 보호 조치 및 보유 기간',
+    s2Item4Body:
+      ': 모든 Google Calendar API 요청은 브라우저에서 Google로 직접 HTTPS/TLS 암호화 통신을 통해 전송됩니다. 단기 OAuth 액세스 토큰과 일정 데이터는 브라우저 메모리에서만 유지되며 쿠키·localStorage·서버 로그·DB에 영구 저장되지 않아 서버 측 접근이 불가능합니다. 영구 보유 기간은 없으며 "해제"를 누르거나 탭을 닫는 즉시 폐기되고, 액세스 토큰도 자동으로 만료됩니다(통상 약 1시간).',
     s3Heading: '3. iCal URL 및 로컬 .ics 파일',
     s3Before: 'iCal URL 불러오기 시 브라우저 CORS 제약을 피하기 위해 ',
     s3After:
@@ -245,7 +262,7 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
   },
   es: {
     title: 'Política de privacidad',
-    updated: 'Última actualización: 31 de diciembre de 2026 · Operado por lingmulongtai (norn)',
+    updated: 'Última actualización: 2 de enero de 2027 · Operado por lingmulongtai (norn)',
     s1Heading: '1. Información recopilada y finalidad',
     s1Intro:
       'norn (https://norn.lingmulongtai.dev) es una aplicación web de coordinación de horarios sin registro. Los datos tratados se limitan estrictamente a:',
@@ -268,6 +285,9 @@ const PRIVACY_COPY: Record<Locale, PrivacyCopy> = {
     s2Item3Title: 'Sin publicidad ni entrenamiento de IA',
     s2Item3Body:
       ': Los datos de Google nunca se utilizan para publicidad, marketing, venta de datos ni entrenamiento de modelos de IA o aprendizaje automático.',
+    s2Item4Title: 'Medidas de seguridad y retención',
+    s2Item4Body:
+      ': Todas las solicitudes a Google Calendar API se transmiten directamente desde tu navegador a Google cifradas mediante HTTPS/TLS. Los tokens OAuth de corta duración y los eventos se mantienen únicamente en la memoria del navegador y nunca se guardan en cookies, localStorage, registros ni bases de datos del servidor. La retención persistente es cero: los datos se descartan al pulsar "Quitar" o cerrar la pestaña y el token expira automáticamente (normalmente en ~1 hora).',
     s3Heading: '3. URLs iCal y archivos .ics locales',
     s3Before: 'Para evitar restricciones CORS del navegador, las URLs iCal pasan por ',
     s3After:
@@ -480,6 +500,10 @@ export function PrivacyPolicyView({ onBack }: LegalPageProps) {
               <strong>{c.s2Item3Title}</strong>
               {c.s2Item3Body}
             </li>
+            <li>
+              <strong>{c.s2Item4Title}</strong>
+              {c.s2Item4Body}
+            </li>
           </ul>
           {/* Official English disclosure always retained verbatim for Google API verification */}
           <div className="mt-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
@@ -501,7 +525,7 @@ export function PrivacyPolicyView({ onBack }: LegalPageProps) {
             </p>
             <p className="mt-1.5">
               Google Calendar data (calendar list, event titles, and busy time ranges) is requested strictly read-only via{' '}
-              <code>calendar.readonly</code>, processed solely client-side in your browser to overlay your personal busy blocks and auto-fill free scheduling slots, and is never transmitted to, stored on, or shared with norn servers or any third parties.
+              <code>calendar.readonly</code> over HTTPS/TLS directly from your browser using a short-lived, in-memory OAuth access token. It is processed solely client-side in your browser to overlay your personal busy blocks and auto-fill free scheduling slots, is never transmitted to, stored on, or shared with norn servers or any third parties, has zero persistent retention (discarded immediately when you click &quot;Clear&quot; or close the tab, with automatic token expiration), and is never used for advertising or AI/ML model training.
             </p>
           </div>
         </section>
