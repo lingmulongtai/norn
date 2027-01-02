@@ -1,18 +1,24 @@
 import {
+  Bookmark,
   CalendarPlus,
   Check,
+  Clock,
   Copy,
   Download,
+  ExternalLink,
   EyeOff,
   Globe,
   Grid2x2,
   KeyRound,
   Link2,
   Lock,
+  MapPin,
+  MessageCircle,
   MessageSquareText,
   Pencil,
   QrCode,
   RotateCcw,
+  Send,
   Shield,
   SlidersHorizontal,
   Star,
@@ -26,8 +32,10 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ApiError,
+  deleteCommentApi,
   deleteResponseApi,
   fetchEvent,
+  postCommentApi,
   submitResponseApi,
   updateEventApi,
 } from '../lib/api';
@@ -39,16 +47,21 @@ import {
 } from '../lib/calendarSync';
 import {
   buildGoogleCalendarUrl,
+  buildOutlookCalendarUrl,
   COMMON_TIMEZONES,
   computeSlotAggregates,
   downloadIcsFile,
+  downloadTentativeHoldsIcs,
   formatDateShortJa,
+  formatDeadlineCountdown,
   formatDeadlineShortJa,
   formatSlotKeyJa,
   formatTimeZoneShort,
   getBrowserTimeZone,
   getTopCandidateBlocks,
+  getTopDurationBlocks,
   isEventClosed,
+  isWeekdayKey,
 } from '../lib/dates';
 import { useI18n } from '../lib/i18n';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
@@ -59,11 +72,17 @@ import {
   getTrackedEvent,
   setSavedIdentity,
 } from '../lib/localHistory';
+import {
+  applyMyTemplateToEvent,
+  loadMyTemplate,
+  saveMarksAsMyTemplate,
+} from '../lib/myTemplates';
 import type { Availability, CandidateBlock, PollEvent, PollResponse } from '../types';
 import { CalendarImportPanel } from './CalendarImportPanel';
 import { CustomSlotsGrid } from './CustomSlotsGrid';
 import {
   GooeyMorphCard,
+  GooeySwitch,
   GooeyTabItem,
   GooeyTabs,
   InkButton,
@@ -73,6 +92,7 @@ import { LiquidCalendar, type HeatmapFilter } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 import { QrShareDialog } from './QrShareDialog';
 import { ResultsMatrixView } from './ResultsMatrixView';
+import { WeekdayPollGrid } from './WeekdayPollGrid';
 
 interface PollViewProps {
   headerSlot?: React.ReactNode;
@@ -162,11 +182,22 @@ export function PollView({
   // Results / Heatmap / Matrix state
   const [resultsDisplay, setResultsDisplay] = useState<'visual' | 'matrix'>('visual');
   const [heatmapFilter, setHeatmapFilter] = useState<HeatmapFilter>('all');
+  const [durationFilterMin, setDurationFilterMin] = useState<number>(0);
+  const [showLiveOverlap, setShowLiveOverlap] = useState<boolean>(false);
   const [requiredMemberIds, setRequiredMemberIds] = useState<Set<string>>(() => new Set());
   const [hoveredMemberId, setHoveredMemberId] = useState<string | null>(null);
   const [pinnedMemberId, setPinnedMemberId] = useState<string | null>(null);
   const [inspectedBlockId, setInspectedBlockId] = useState<string | null>(null);
   const [hoveredSlotKey, setHoveredSlotKey] = useState<string | null>(null);
+
+  // Live deadline countdown clock (updates every 30s)
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+  // Saved personal weekly availability template indicator
+  const [hasSavedTemplate, setHasSavedTemplate] = useState<boolean>(() => Boolean(loadMyTemplate()));
+  // Discussion thread state
+  const [commentAuthor, setCommentAuthor] = useState<string>('');
+  const [commentBody, setCommentBody] = useState<string>('');
+  const [postingComment, setPostingComment] = useState<boolean>(false);
 
   // Passcode prompt for organizer actions / unlocking restricted results
   const [passcodeInput, setPasscodeInput] = useState('');
@@ -194,6 +225,19 @@ export function PollView({
     return Array.from(s);
   }, [eventTz, browserTz]);
 
+  // Live deadline countdown ticker
+  useEffect(() => {
+    if (!event.deadline) return;
+    setNowTickMs(Date.now());
+    const id = window.setInterval(() => setNowTickMs(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, [event.deadline]);
+
+  const deadlineCountdown = useMemo(
+    () => formatDeadlineCountdown(event.deadline, eventTz, locale, nowTickMs),
+    [event.deadline, eventTz, locale, nowTickMs],
+  );
+
   // Initialize state when switching event ID
   useEffect(() => {
     setMonth(event.defaultMonth);
@@ -210,7 +254,11 @@ export function PollView({
     setResponsePasscodeInput('');
     setNewResponsePasscode('');
     setRequiredMemberIds(new Set());
-    if (!event.allowMaybe) setBrush('ok');
+    setDurationFilterMin(0);
+    setShowLiveOverlap(false);
+    if (!event.allowMaybe && !event.allowPreferred) setBrush('ok');
+    else if (!event.allowMaybe) setBrush((b) => (b === 'maybe' ? 'ok' : b));
+    else if (!event.allowPreferred) setBrush((b) => (b === 'preferred' ? 'ok' : b));
 
     const saved = getSavedIdentity(event.id);
     const existing = saved
@@ -262,9 +310,25 @@ export function PollView({
 
   const aggregates = useMemo(() => computeSlotAggregates(event), [event]);
 
-  // Top candidate blocks, optionally filtered to slots where ALL required members marked ○
+  const durationOptions = useMemo(() => {
+    if (event.granularity !== 'time') return [] as number[];
+    const step = event.timeConfig.stepMinutes || 60;
+    const totalRange = event.timeConfig.endMinute - event.timeConfig.startMinute;
+    return [0, 30, 60, 90, 120, 180].filter(
+      (d) => d === 0 || (d >= step && d <= totalRange),
+    );
+  }, [event.granularity, event.timeConfig]);
+
+  const durationResult = useMemo(() => {
+    if (durationFilterMin <= 0 || event.granularity !== 'time') return null;
+    return getTopDurationBlocks(event, durationFilterMin, 12, locale, displayTz);
+  }, [event, durationFilterMin, locale, displayTz]);
+
+  // Top candidate blocks, optionally filtered by contiguous duration & required members
   const topBlocks = useMemo(() => {
-    const allBlocks = getTopCandidateBlocks(event, 12, locale, displayTz);
+    const allBlocks = durationResult
+      ? durationResult.blocks
+      : getTopCandidateBlocks(event, 12, locale, displayTz);
     if (requiredMemberIds.size === 0) return allBlocks.slice(0, 5);
     return allBlocks
       .filter((blk) => {
@@ -275,7 +339,7 @@ export function PollView({
         return true;
       })
       .slice(0, 5);
-  }, [event, locale, displayTz, requiredMemberIds]);
+  }, [event, durationResult, locale, displayTz, requiredMemberIds]);
 
   // Filtered aggregates for heatmap when required members are selected
   const filteredAggregates = useMemo(() => {
@@ -293,6 +357,7 @@ export function PollView({
       if (!matches) {
         next.set(k, {
           ...agg,
+          preferredCount: 0,
           okCount: 0,
           maybeCount: 0,
           totalAvailable: 0,
@@ -303,6 +368,39 @@ export function PollView({
     }
     return next;
   }, [aggregates, requiredMemberIds]);
+
+  // Per-slot existing capacity counts excluding the currently edited response
+  const slotVoteCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!event.maxVotesPerSlot || event.maxVotesPerSlot <= 0) return counts;
+    for (const r of event.responses) {
+      if (editingResponseId && r.id === editingResponseId) continue;
+      for (const [k, v] of Object.entries(r.marks)) {
+        if (v === 'ok' || v === 'preferred') {
+          counts.set(k, (counts.get(k) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [event.maxVotesPerSlot, event.responses, editingResponseId]);
+
+  // Expected roster responded vs pending breakdown
+  const expectedRosterStatus = useMemo(() => {
+    const roster = event.expectedMembers ?? [];
+    if (roster.length === 0) {
+      return { items: [] as { name: string; response: PollResponse | null }[], pending: [] as string[] };
+    }
+    const byLower = new Map<string, PollResponse>();
+    for (const r of event.responses) {
+      byLower.set(r.name.trim().toLowerCase(), r);
+    }
+    const items = roster.map((member) => ({
+      name: member,
+      response: byLower.get(member.trim().toLowerCase()) ?? null,
+    }));
+    const pending = items.filter((it) => !it.response).map((it) => it.name);
+    return { items, pending };
+  }, [event.expectedMembers, event.responses]);
 
   const decidedSlotKeys = useMemo(
     () => expandDecidedSlotKeys(event, event.decidedSlot),
@@ -394,14 +492,21 @@ export function PollView({
     return () => window.clearInterval(interval);
   }, [event.id, isDirty, onEventUpdated]);
 
-  const { okCount, maybeCount, totalSelected } = useMemo(() => {
+  const { preferredCount, okCount, maybeCount, totalSelected } = useMemo(() => {
+    let pref = 0;
     let ok = 0;
     let maybe = 0;
     for (const v of Object.values(draftMarks)) {
-      if (v === 'ok') ok++;
-      else if (v === 'maybe') maybe++;
+      if (v === 'preferred') {
+        pref++;
+        ok++;
+      } else if (v === 'ok') {
+        ok++;
+      } else if (v === 'maybe') {
+        maybe++;
+      }
     }
-    return { okCount: ok, maybeCount: maybe, totalSelected: ok + maybe };
+    return { preferredCount: pref, okCount: ok, maybeCount: maybe, totalSelected: ok + maybe };
   }, [draftMarks]);
 
   const unitLabel =
@@ -416,6 +521,7 @@ export function PollView({
   const activeDetail = useMemo<{
     slotKey: string;
     label: string;
+    preferredIds: Set<string>;
     ok: PollResponse[];
     maybe: PollResponse[];
     unavailable: PollResponse[];
@@ -429,6 +535,7 @@ export function PollView({
         return {
           slotKey: hoveredSlotKey,
           label: formatSlotKeyJa(event, hoveredSlotKey, locale, displayTz),
+          preferredIds: new Set(agg.preferred.map((r) => r.id)),
           ok: agg.ok,
           maybe: agg.maybe,
           unavailable: agg.unavailable,
@@ -450,6 +557,7 @@ export function PollView({
       return {
         slotKey: matchedBlock.id,
         label: formatSlotKeyJa(event, matchedBlock.id, locale, displayTz),
+        preferredIds: new Set((matchedBlock.preferred ?? []).map((r) => r.id)),
         ok: matchedBlock.ok,
         maybe: matchedBlock.maybe,
         unavailable,
@@ -462,6 +570,7 @@ export function PollView({
       return {
         slotKey: targetId,
         label: formatSlotKeyJa(event, targetId, locale, displayTz),
+        preferredIds: new Set(singleAgg.preferred.map((r) => r.id)),
         ok: singleAgg.ok,
         maybe: singleAgg.maybe,
         unavailable: singleAgg.unavailable,
@@ -476,6 +585,7 @@ export function PollView({
       return {
         slotKey: targetId,
         label: formatSlotKeyJa(event, targetId, locale, displayTz),
+        preferredIds: new Set(firstAgg.preferred.map((r) => r.id)),
         ok: firstAgg.ok,
         maybe: firstAgg.maybe,
         unavailable: firstAgg.unavailable,
@@ -515,12 +625,98 @@ export function PollView({
   };
 
   const handleAutoFillFree = () => {
-    const autoMarks = computeAutoFillFreeMarks(event, busyMap, month);
+    const rawAuto = computeAutoFillFreeMarks(event, busyMap, month);
+    const autoMarks: Record<string, Availability> = {};
+    for (const [k, v] of Object.entries(rawAuto)) {
+      if (event.maxVotesPerSlot && (slotVoteCounts.get(k) ?? 0) >= event.maxVotesPerSlot) {
+        continue;
+      }
+      autoMarks[k] = v;
+      if (event.singleChoice) break;
+    }
     const count = Object.keys(autoMarks).length;
     setClearedBackup(totalSelected > 0 ? { ...draftMarks } : null);
     setDraftMarks(autoMarks);
     setUnavailableAll(count === 0);
     onToast(t('poll.toastAutoFilled', { count, unit: unitLabel }));
+  };
+
+  const handleSaveMyTemplate = () => {
+    const ok = saveMarksAsMyTemplate(event, draftMarks);
+    if (ok) {
+      setHasSavedTemplate(true);
+      onToast(t('poll.toastSavedTemplate'));
+    }
+  };
+
+  const handleApplyMyTemplate = () => {
+    const tpl = loadMyTemplate();
+    if (!tpl) {
+      onToast(t('poll.toastTemplateEmpty'));
+      return;
+    }
+    const raw = applyMyTemplateToEvent(event, tpl);
+    const filtered: Record<string, Availability> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (event.maxVotesPerSlot && (slotVoteCounts.get(k) ?? 0) >= event.maxVotesPerSlot) {
+        continue;
+      }
+      filtered[k] = v;
+      if (event.singleChoice) break;
+    }
+    const count = Object.keys(filtered).length;
+    if (count === 0) {
+      onToast(t('poll.toastTemplateEmpty'));
+      return;
+    }
+    setClearedBackup(totalSelected > 0 ? { ...draftMarks } : null);
+    setDraftMarks(filtered);
+    setUnavailableAll(false);
+    onToast(t('poll.toastAppliedTemplate', { count }));
+  };
+
+  const handleDownloadTentativeIcs = (marksToUse: Record<string, Availability>) => {
+    const count = downloadTentativeHoldsIcs(event, marksToUse);
+    if (count > 0) {
+      onToast(t('poll.toastTentativeDownloaded', { count }));
+    }
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const author = (commentAuthor.trim() || name.trim()).slice(0, 32);
+    const body = commentBody.trim();
+    if (!author) {
+      onToast(t('poll.toastNeedName'));
+      return;
+    }
+    if (!body) return;
+    setPostingComment(true);
+    try {
+      const res = await postCommentApi(event.id, {
+        author,
+        body,
+        creatorToken,
+      });
+      setCommentBody('');
+      if (!commentAuthor.trim()) setCommentAuthor(author);
+      onEventUpdated(res.event);
+      onToast(t('poll.toastCommentPosted'));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : t('poll.toastSaveFailed'));
+    } finally {
+      setPostingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    try {
+      const res = await deleteCommentApi(event.id, commentId, { creatorToken });
+      onEventUpdated(res.event);
+      onToast(t('poll.toastCommentDeleted'));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : t('poll.toastDeleteFailed'));
+    }
   };
 
   const handlePruneBusy = () => {
@@ -764,6 +960,9 @@ export function PollView({
       const e = formatDateShortJa(event.candidateDates[event.candidateDates.length - 1], locale);
       lines.push(`候補: ${s === e ? s : `${s} 〜 ${e}`}`);
     }
+    if (event.location) {
+      lines.push(`場所: ${event.location}`);
+    }
     if (event.deadline) {
       lines.push(`締切: ${formatDeadlineShortJa(event.deadline, locale)}`);
     }
@@ -772,10 +971,29 @@ export function PollView({
     return lines.join('\n');
   }, [event, locale, answerUrl]);
 
+  const lineShareUrl = useMemo(
+    () => `https://line.me/R/share?text=${encodeURIComponent(inviteMessage)}`,
+    [inviteMessage],
+  );
+
+  const reminderMessage = useMemo(() => {
+    const mentions = expectedRosterStatus.pending.map((m) => `${m}さん`).join('・');
+    const lines = [
+      `${mentions}、お疲れさまです！`,
+      `「${event.title}」の日程調整のご回答をお願いします。`,
+      event.deadline ? `締切: ${formatDeadlineShortJa(event.deadline, locale)}` : null,
+      answerUrl,
+    ].filter(Boolean);
+    return lines.join('\n');
+  }, [expectedRosterStatus.pending, event.title, event.deadline, locale, answerUrl]);
+
   const decisionAnnouncement = useMemo(() => {
     if (!event.decidedSlot) return '';
     const slotText = formatSlotKeyJa(event, event.decidedSlot, locale, displayTz);
     const lines = [`【日程確定】${event.title}`, `日時: ${slotText}`];
+    if (event.location) {
+      lines.push(`場所 / URL: ${event.location}`);
+    }
     const agg = aggregates.get(event.decidedSlot);
     if (agg && agg.ok.length > 0) {
       lines.push(`参加(○): ${agg.ok.map((r) => r.name).join('・')}`);
@@ -784,6 +1002,8 @@ export function PollView({
     lines.push(resultsUrl);
     return lines.join('\n');
   }, [event, locale, displayTz, aggregates, resultsUrl]);
+
+  const locationIsUrl = Boolean(event.location && /^https?:\/\//i.test(event.location.trim()));
 
   const copyPlainText = async (text: string, toastMsg: string) => {
     try {
@@ -798,7 +1018,12 @@ export function PollView({
     if (viewMode === 'answer') {
       if (unavailableAll) return t('poll.unavailableAllBadge');
       if (totalSelected === 0) return t('poll.statusUnselected');
-      if (maybeCount > 0 && okCount > 0) return `○ ${okCount} · △ ${maybeCount}`;
+      const parts: string[] = [];
+      if (preferredCount > 0) parts.push(`◎ ${preferredCount}`);
+      if (okCount - preferredCount > 0) parts.push(`○ ${okCount - preferredCount}`);
+      if (maybeCount > 0) parts.push(`△ ${maybeCount}`);
+      if (parts.length > 1) return parts.join(' · ');
+      if (preferredCount > 0) return `◎ ${preferredCount}${unitLabel}`;
       if (maybeCount > 0) return `△ ${maybeCount}${unitLabel}`;
       return t('poll.statusSelected', { count: okCount, unit: unitLabel });
     }
@@ -813,6 +1038,7 @@ export function PollView({
     viewMode,
     unavailableAll,
     totalSelected,
+    preferredCount,
     okCount,
     maybeCount,
     unitLabel,
@@ -865,7 +1091,7 @@ export function PollView({
         active: inspectedBlockId === blk.id,
         onSelect: () => {
           setInspectedBlockId(blk.id);
-          if (event.granularity === 'date' && blk.date) {
+          if (event.granularity === 'date' && blk.date && !isWeekdayKey(blk.date)) {
             setMonth(blk.date.slice(0, 7));
           }
         },
@@ -975,6 +1201,17 @@ export function PollView({
                           deadline: formatDeadlineShortJa(event.deadline, locale),
                         })}
                       </span>
+                      {deadlineCountdown && !deadlineCountdown.expired && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${
+                            deadlineCountdown.urgent
+                              ? 'bg-[#cf3e36]/12 text-[#b8322a]'
+                              : 'bg-[#ebedea] text-[#5e605c]'
+                          }`}
+                        >
+                          {deadlineCountdown.text}
+                        </span>
+                      )}
                     </span>
                   </>
                 )}
@@ -1013,6 +1250,28 @@ export function PollView({
                 </div>
               )}
 
+              {event.location && (
+                <div className="mt-2">
+                  {locationIsUrl ? (
+                    <a
+                      href={event.location.trim()}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#f4f5f2] px-2.5 py-1 text-[12px] font-medium text-[#17161b] transition-colors hover:bg-[#ebedea]"
+                    >
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-[#5e605c]" strokeWidth={1.75} />
+                      <span className="truncate">{event.location.trim()}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0 text-[#8a8d87]" strokeWidth={1.75} />
+                    </a>
+                  ) : (
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#f4f5f2] px-2.5 py-1 text-[12px] font-medium text-[#5e605c]">
+                      <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <span className="truncate">{event.location}</span>
+                    </span>
+                  )}
+                </div>
+              )}
+
               {event.description && (
                 <p className="mt-2 text-[13px] leading-relaxed text-[#5e605c]">
                   {event.description}
@@ -1029,7 +1288,7 @@ export function PollView({
                       {formatSlotKeyJa(event, event.decidedSlot, locale, displayTz)}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <InkButton
                       variant="secondary"
                       size="xs"
@@ -1039,6 +1298,16 @@ export function PollView({
                     >
                       <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>Google</span>
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
+                      href={buildOutlookCalendarUrl(event, event.decidedSlot)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{t('poll.outlookCalendar')}</span>
                     </InkButton>
                     <InkButton
                       variant="secondary"
@@ -1076,6 +1345,16 @@ export function PollView({
                   >
                     <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>{t('qr.copyInviteText')}</span>
+                  </InkButton>
+                  <InkButton
+                    variant="secondary"
+                    size="xs"
+                    href={lineShareUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>{t('poll.lineShareBtn')}</span>
                   </InkButton>
                   <InkButton variant="secondary" size="xs" onClick={onOpenQr}>
                     <QrCode className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1142,7 +1421,7 @@ export function PollView({
 
             <div className="flex w-full items-center justify-between gap-2 sm:w-auto">
             {viewMode === 'answer' ? (
-              event.allowMaybe ? (
+              event.allowMaybe || event.allowPreferred ? (
                 <GooeyTabs
                   glass
                   size="lg"
@@ -1151,14 +1430,21 @@ export function PollView({
                   onValueChange={(v) => setBrush(v as Availability)}
                   className="w-full sm:w-auto"
                 >
+                  {event.allowPreferred && (
+                    <GooeyTabItem value="preferred">
+                      <span>{t('poll.brushPreferred')}</span>
+                    </GooeyTabItem>
+                  )}
                   <GooeyTabItem value="ok">
                     <span className="h-2.5 w-2.5 rounded-full bg-current" />
                     <span>{t('poll.brushOk')}</span>
                   </GooeyTabItem>
-                  <GooeyTabItem value="maybe">
-                    <span className="h-2.5 w-2.5 rounded-full border-[1.8px] border-current opacity-80" />
-                    <span>{t('poll.brushMaybe')}</span>
-                  </GooeyTabItem>
+                  {event.allowMaybe && (
+                    <GooeyTabItem value="maybe">
+                      <span className="h-2.5 w-2.5 rounded-full border-[1.8px] border-current opacity-80" />
+                      <span>{t('poll.brushMaybe')}</span>
+                    </GooeyTabItem>
+                  )}
                 </GooeyTabs>
               ) : (
                 <span className="cover-caption-pill hidden text-[12px] text-[#8a8d87] sm:inline">
@@ -1224,6 +1510,64 @@ export function PollView({
             </div>
           </div>
 
+          {/* Secondary Contextual Bar: Live Group Overlap toggle (Answer) OR Contiguous Duration Filter (Results/Time) */}
+          {viewMode === 'answer' && !event.resultsRestricted && event.responseCount > 0 && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-1">
+              <label className="cover-caption-pill inline-flex cursor-pointer items-center gap-2 text-[12px] font-medium text-[#5e605c]">
+                <GooeySwitch
+                  checked={showLiveOverlap}
+                  onCheckedChange={setShowLiveOverlap}
+                  aria-label={t('poll.liveOverlapLabel')}
+                />
+                <span>{t('poll.liveOverlapLabel')}</span>
+              </label>
+              {(event.singleChoice || event.maxVotesPerSlot) && (
+                <span className="cover-caption-pill text-[11.5px] font-medium text-[#5e605c] tabular-nums">
+                  {event.singleChoice ? t('poll.singleChoiceHint') : ''}
+                  {event.singleChoice && event.maxVotesPerSlot ? ' · ' : ''}
+                  {event.maxVotesPerSlot
+                    ? t('poll.capacityBadge', { max: event.maxVotesPerSlot })
+                    : ''}
+                </span>
+              )}
+            </div>
+          )}
+
+          {viewMode === 'results' &&
+            !event.resultsRestricted &&
+            resultsDisplay === 'visual' &&
+            event.granularity === 'time' &&
+            durationOptions.length > 1 && (
+              <div className="mb-2.5 flex flex-wrap items-center gap-2 px-1">
+                <span className="cover-caption-pill inline-flex items-center gap-1 text-[11.5px] font-medium text-[#5e605c]">
+                  <Clock className="h-3 w-3" strokeWidth={1.75} />
+                  <span>{t('poll.durationAria')}</span>
+                </span>
+                <GooeyTabs
+                  size="sm"
+                  aria-label={t('poll.durationAria')}
+                  value={String(durationFilterMin)}
+                  onValueChange={(v) => setDurationFilterMin(Number(v))}
+                >
+                  {durationOptions.map((mins) => (
+                    <GooeyTabItem key={mins} value={String(mins)}>
+                      {mins === 0
+                        ? t('poll.durationAll')
+                        : mins === 30
+                          ? t('poll.duration30')
+                          : mins === 60
+                            ? t('poll.duration60')
+                            : mins === 90
+                              ? t('poll.duration90')
+                              : mins === 120
+                                ? t('poll.duration120')
+                                : t('poll.duration180')}
+                    </GooeyTabItem>
+                  ))}
+                </GooeyTabs>
+              </div>
+            )}
+
           {/* Centerpiece Surface */}
           {viewMode === 'results' && event.resultsRestricted ? (
             <div className="bezel-frame">
@@ -1280,6 +1624,7 @@ export function PollView({
               marks={draftMarks}
               brush={brush}
               allowMaybe={event.allowMaybe}
+              allowPreferred={Boolean(event.allowPreferred)}
               onChangeMarks={handleDraftChange}
               statusText={cardStatusText}
               actionLabel={cardActionLabel}
@@ -1288,6 +1633,10 @@ export function PollView({
               aggregates={filteredAggregates}
               totalRespondents={event.responses.length}
               heatmapFilter={heatmapFilter}
+              showLiveOverlap={showLiveOverlap && !event.resultsRestricted}
+              maxVotesPerSlot={event.maxVotesPerSlot ?? null}
+              slotVoteCounts={slotVoteCounts}
+              singleChoice={Boolean(event.singleChoice)}
               focusedRespondentMarks={
                 viewMode === 'results' ? activeMember?.marks ?? null : null
               }
@@ -1301,6 +1650,35 @@ export function PollView({
               eventTimeZone={eventTz}
               displayTimeZone={displayTz}
             />
+          ) : event.granularity === 'date' && event.scheduleKind === 'weekdays' ? (
+            <WeekdayPollGrid
+              mode={viewMode === 'answer' ? 'answer' : 'heatmap'}
+              allowedKeys={allowedDates}
+              marks={draftMarks}
+              brush={brush}
+              allowMaybe={event.allowMaybe}
+              allowPreferred={Boolean(event.allowPreferred)}
+              onChangeMarks={handleDraftChange}
+              statusText={cardStatusText}
+              actionLabel={cardActionLabel}
+              actionDisabled={viewMode === 'answer' && totalSelected === 0}
+              onAction={handleCardAction}
+              aggregates={filteredAggregates}
+              totalRespondents={event.responses.length}
+              heatmapFilter={heatmapFilter}
+              showLiveOverlap={showLiveOverlap && !event.resultsRestricted}
+              maxVotesPerSlot={event.maxVotesPerSlot ?? null}
+              slotVoteCounts={slotVoteCounts}
+              singleChoice={Boolean(event.singleChoice)}
+              focusedRespondentMarks={
+                viewMode === 'results' ? activeMember?.marks ?? null : null
+              }
+              inspectedSlot={activeDetail?.slotKey ?? null}
+              onInspectSlot={setInspectedBlockId}
+              onHoverSlot={setHoveredSlotKey}
+              decidedSlot={event.decidedSlot}
+              readOnly={closed}
+            />
           ) : event.granularity === 'date' ? (
             <LiquidCalendar
               mode={viewMode === 'answer' ? 'answer' : 'heatmap'}
@@ -1310,6 +1688,7 @@ export function PollView({
               marks={draftMarks}
               brush={brush}
               allowMaybe={event.allowMaybe}
+              allowPreferred={Boolean(event.allowPreferred)}
               onChangeMarks={handleDraftChange}
               statusText={cardStatusText}
               actionLabel={cardActionLabel}
@@ -1318,6 +1697,10 @@ export function PollView({
               aggregates={filteredAggregates}
               totalRespondents={event.responses.length}
               heatmapFilter={heatmapFilter}
+              showLiveOverlap={showLiveOverlap && !event.resultsRestricted}
+              maxVotesPerSlot={event.maxVotesPerSlot ?? null}
+              slotVoteCounts={slotVoteCounts}
+              singleChoice={Boolean(event.singleChoice)}
               focusedRespondentMarks={
                 viewMode === 'results' ? activeMember?.marks ?? null : null
               }
@@ -1339,6 +1722,7 @@ export function PollView({
               marks={draftMarks}
               brush={brush}
               allowMaybe={event.allowMaybe}
+              allowPreferred={Boolean(event.allowPreferred)}
               onChangeMarks={handleDraftChange}
               statusText={cardStatusText}
               actionLabel={cardActionLabel}
@@ -1347,6 +1731,11 @@ export function PollView({
               aggregates={filteredAggregates}
               totalRespondents={event.responses.length}
               heatmapFilter={heatmapFilter}
+              showLiveOverlap={showLiveOverlap && !event.resultsRestricted}
+              durationScores={durationResult?.qualifyingSlotScores ?? null}
+              maxVotesPerSlot={event.maxVotesPerSlot ?? null}
+              slotVoteCounts={slotVoteCounts}
+              singleChoice={Boolean(event.singleChoice)}
               focusedRespondentMarks={
                 viewMode === 'results' ? activeMember?.marks ?? null : null
               }
@@ -1499,6 +1888,12 @@ export function PollView({
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8a8d87] tabular-nums">
               <span>{granularityText}</span>
+              {event.scheduleKind === 'weekdays' && (
+                <>
+                  <span>·</span>
+                  <span>{t('create.scheduleWeekdays')}</span>
+                </>
+              )}
               {event.deadline && (
                 <>
                   <span>·</span>
@@ -1509,6 +1904,17 @@ export function PollView({
                         deadline: formatDeadlineShortJa(event.deadline, locale),
                       })}
                     </span>
+                    {deadlineCountdown && !deadlineCountdown.expired && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${
+                          deadlineCountdown.urgent
+                            ? 'bg-[#cf3e36]/12 text-[#b8322a]'
+                            : 'bg-[#ebedea] text-[#5e605c]'
+                        }`}
+                      >
+                        {deadlineCountdown.text}
+                      </span>
+                    )}
                   </span>
                 </>
               )}
@@ -1570,6 +1976,28 @@ export function PollView({
               </div>
             )}
 
+            {event.location && (
+              <div className="mt-2.5">
+                {locationIsUrl ? (
+                  <a
+                    href={event.location.trim()}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#f4f5f2] px-2.5 py-1 text-[12px] font-medium text-[#17161b] transition-colors hover:bg-[#ebedea]"
+                  >
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-[#5e605c]" strokeWidth={1.75} />
+                    <span className="truncate">{event.location.trim()}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0 text-[#8a8d87]" strokeWidth={1.75} />
+                  </a>
+                ) : (
+                  <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#f4f5f2] px-2.5 py-1 text-[12px] font-medium text-[#5e605c]">
+                    <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{event.location}</span>
+                  </span>
+                )}
+              </div>
+            )}
+
             {event.description && (
               <p className="mt-2.5 text-[13.5px] leading-relaxed text-[#5e605c]">
                 {event.description}
@@ -1588,7 +2016,7 @@ export function PollView({
                       {formatSlotKeyJa(event, event.decidedSlot, locale, displayTz)}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <InkButton
                       variant="secondary"
                       size="xs"
@@ -1598,6 +2026,16 @@ export function PollView({
                     >
                       <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>Google</span>
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
+                      href={buildOutlookCalendarUrl(event, event.decidedSlot)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{t('poll.outlookCalendar')}</span>
                     </InkButton>
                     <InkButton
                       variant="secondary"
@@ -1757,6 +2195,56 @@ export function PollView({
               )}
 
               <form onSubmit={handleSubmit} className="space-y-4">
+                {/* 1-tap Expected Members Chips */}
+                {!closed && expectedRosterStatus.items.length > 0 && (
+                  <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-medium text-[#5e605c]">
+                        {t('poll.expectedTapHint')}
+                      </span>
+                      <span className="text-[11px] text-[#8a8d87] tabular-nums">
+                        {expectedRosterStatus.items.length - expectedRosterStatus.pending.length}/
+                        {expectedRosterStatus.items.length}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {expectedRosterStatus.items.map(({ name: memberName, response }) => {
+                        const isSelected = name.trim().toLowerCase() === memberName.toLowerCase();
+                        return (
+                          <button
+                            key={memberName}
+                            type="button"
+                            onClick={() => {
+                              if (
+                                response &&
+                                (event.resultsVisibility === 'public' ||
+                                  isOrganizer ||
+                                  response.isMine)
+                              ) {
+                                startEditingResponse(response);
+                              } else {
+                                setEditingResponseId(null);
+                                setName(memberName);
+                                setDuplicateConflict(null);
+                              }
+                            }}
+                            className={`focus-ring inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                              isSelected
+                                ? 'bg-[#17161b] text-[#fefffd]'
+                                : response
+                                  ? 'bg-[#ebedea] text-[#5e605c] hover:text-[#17161b]'
+                                  : 'bg-[#fefffd] text-[#17161b] ring-1 ring-[var(--hairline-strong)] hover:bg-[#ebedea]'
+                            }`}
+                          >
+                            {response && <Check className="h-3 w-3 shrink-0" strokeWidth={2.2} />}
+                            <span>{memberName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label
                     htmlFor="norn-name"
@@ -1801,16 +2289,51 @@ export function PollView({
                   />
                 </div>
 
-                {/* Selected summary + "None work (unavailable all)" toggle */}
+                {/* Selected summary + My Weekly Template + Tentative .ics + "None work" toggle */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-[13px] text-[#5e605c] tabular-nums">
                     <span>{t('poll.selectedSummary')}</span>
                     <span>
                       {unavailableAll
                         ? t('poll.unavailableAllBadge')
-                        : `○ ${okCount}${unitLabel}${maybeCount > 0 ? ` · △ ${maybeCount}${unitLabel}` : ''}`}
+                        : `${preferredCount > 0 ? `◎ ${preferredCount} · ` : ''}○ ${okCount}${unitLabel}${maybeCount > 0 ? ` · △ ${maybeCount}${unitLabel}` : ''}`}
                     </span>
                   </div>
+
+                  {!closed && (hasSavedTemplate || totalSelected > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {hasSavedTemplate && (
+                        <InkButton
+                          variant="secondary"
+                          size="xs"
+                          onClick={handleApplyMyTemplate}
+                        >
+                          <Bookmark className="h-3 w-3" strokeWidth={1.8} />
+                          <span>{t('poll.applyTemplateBtn')}</span>
+                        </InkButton>
+                      )}
+                      {totalSelected > 0 && !unavailableAll && (
+                        <InkButton
+                          variant="secondary"
+                          size="xs"
+                          onClick={handleSaveMyTemplate}
+                        >
+                          <Bookmark className="h-3 w-3" strokeWidth={1.8} />
+                          <span>{t('poll.saveTemplateBtn')}</span>
+                        </InkButton>
+                      )}
+                      {okCount > 0 && !unavailableAll && (
+                        <InkButton
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => handleDownloadTentativeIcs(draftMarks)}
+                        >
+                          <CalendarPlus className="h-3 w-3" strokeWidth={1.8} />
+                          <span>{t('poll.tentativeHoldBtn')}</span>
+                        </InkButton>
+                      )}
+                    </div>
+                  )}
 
                   {!closed && (
                     <button
@@ -2061,17 +2584,62 @@ export function PollView({
                     )}
                   </div>
                   {personalEditUrl && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void copyPlainText(personalEditUrl, t('poll.toastCopiedPersonalEdit'))
-                      }
-                      className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-[#8a8d87] transition-colors hover:text-[#17161b]"
-                    >
-                      <KeyRound className="h-3 w-3" strokeWidth={1.75} />
-                      <span>{t('poll.copyPersonalEditLink')}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyPlainText(personalEditUrl, t('poll.toastCopiedPersonalEdit'))
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-[#8a8d87] transition-colors hover:text-[#17161b]"
+                      >
+                        <KeyRound className="h-3 w-3" strokeWidth={1.75} />
+                        <span>{t('poll.copyPersonalEditLink')}</span>
+                      </button>
+                      {mySavedResponse && Object.keys(mySavedResponse.marks).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadTentativeIcs(mySavedResponse.marks)}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11.5px] font-medium text-[#8a8d87] transition-colors hover:text-[#17161b]"
+                        >
+                          <CalendarPlus className="h-3 w-3" strokeWidth={1.75} />
+                          <span>{t('poll.tentativeHoldBtn')}</span>
+                        </button>
+                      )}
+                    </div>
                   )}
+                </div>
+              )}
+
+              {/* Non-Responders Tracking Card (when expectedMembers roster is set) */}
+              {expectedRosterStatus.pending.length > 0 && (
+                <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-semibold text-[#17161b] tabular-nums">
+                      {t('poll.nonRespondersTitle', {
+                        count: expectedRosterStatus.pending.length,
+                      })}
+                    </span>
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
+                      onClick={() =>
+                        void copyPlainText(reminderMessage, t('poll.toastCopiedReminder'))
+                      }
+                    >
+                      <Copy className="h-3 w-3" strokeWidth={1.75} />
+                      <span>{t('poll.copyReminderBtn')}</span>
+                    </InkButton>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {expectedRosterStatus.pending.map((member) => (
+                      <span
+                        key={member}
+                        className="rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11.5px] font-medium text-[#5e605c]"
+                      >
+                        {member}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -2134,7 +2702,7 @@ export function PollView({
                           onClick={() => {
                             setPinnedMemberId(null);
                             setInspectedBlockId(block.id);
-                            if (event.granularity === 'date') {
+                            if (event.granularity === 'date' && !isWeekdayKey(block.date)) {
                               const ym = block.date.slice(0, 7);
                               if (ym !== month) setMonth(ym);
                             }
@@ -2155,6 +2723,11 @@ export function PollView({
                               )}
                             </div>
                             <span className="shrink-0 text-[13px] font-medium text-[#17161b] tabular-nums">
+                              {(block.preferredCount ?? 0) > 0 && (
+                                <span className="mr-1.5 text-[12px]">
+                                  ◎ {block.preferredCount}
+                                </span>
+                              )}
                               ○ {block.okCount}
                               {block.maybeCount > 0 && (
                                 <span className="ml-1.5 font-normal text-[#5e605c]">
@@ -2236,7 +2809,7 @@ export function PollView({
                               key={r.id}
                               className="rounded-full bg-[#17161b] px-2.5 py-0.5 text-[12px] text-[#fefffd]"
                             >
-                              {r.name}
+                              {activeDetail.preferredIds.has(r.id) ? `◎ ${r.name}` : r.name}
                             </span>
                           ))
                         ) : (
@@ -2298,7 +2871,12 @@ export function PollView({
                       const isHovered = hoveredMemberId === resp.id;
                       const isMine = myIdentityId === resp.id || resp.isMine;
                       const isRequired = requiredMemberIds.has(resp.id);
-                      const respOk = Object.values(resp.marks).filter((m) => m === 'ok').length;
+                      const respPref = Object.values(resp.marks).filter(
+                        (m) => m === 'preferred',
+                      ).length;
+                      const respOk = Object.values(resp.marks).filter(
+                        (m) => m === 'ok' || m === 'preferred',
+                      ).length;
                       const respMaybe = Object.values(resp.marks).filter(
                         (m) => m === 'maybe',
                       ).length;
@@ -2358,7 +2936,7 @@ export function PollView({
                               <span className="text-[12px] text-[#5e605c] tabular-nums">
                                 {respOk === 0 && respMaybe === 0
                                   ? t('poll.unavailableShort')
-                                  : `○ ${respOk}${respMaybe > 0 ? ` · △ ${respMaybe}` : ''}`}
+                                  : `${respPref > 0 ? `◎ ${respPref} · ` : ''}○ ${respOk}${respMaybe > 0 ? ` · △ ${respMaybe}` : ''}`}
                               </span>
                               {canEditThis && (
                                 <button
@@ -2386,6 +2964,102 @@ export function PollView({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* Event-level Discussion Thread */}
+          {!event.resultsRestricted && (
+            <div className="mt-7 border-t border-[var(--hairline)] pt-5">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="flex items-center gap-1.5 text-[13px] font-medium text-[#5e605c]">
+                  <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>{t('poll.discussionTitle')}</span>
+                </h3>
+                {(event.comments?.length ?? 0) > 0 && (
+                  <span className="text-[11.5px] text-[#8a8d87] tabular-nums">
+                    {event.comments?.length}
+                  </span>
+                )}
+              </div>
+
+              {(event.comments?.length ?? 0) === 0 ? (
+                <p className="mb-3 text-[12px] leading-relaxed text-[#8a8d87]">
+                  {t('poll.discussionEmpty')}
+                </p>
+              ) : (
+                <div className="mb-3 space-y-2">
+                  {event.comments?.map((c) => (
+                    <div
+                      key={c.id}
+                      className="rounded-2xl bg-[var(--surface-subtle)] px-3 py-2.5 text-[12.5px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate font-semibold text-[#17161b]">
+                            {c.author}
+                          </span>
+                          {c.isOrganizer && (
+                            <span className="rounded-full bg-[#17161b] px-1.5 py-0.5 text-[9.5px] font-medium text-[#fefffd]">
+                              幹事
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="text-[10.5px] text-[#8a8d87] tabular-nums">
+                            {new Date(c.createdAt).toLocaleTimeString(
+                              locale === 'ja' ? 'ja-JP' : 'en-US',
+                              { hour: '2-digit', minute: '2-digit' },
+                            )}
+                          </span>
+                          {isOrganizer && (
+                            <button
+                              type="button"
+                              aria-label={t('common.delete')}
+                              onClick={() => void handleDeleteComment(c.id)}
+                              className="cursor-pointer text-[#8a8d87] hover:text-[#cf3e36]"
+                            >
+                              <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed text-[#5e605c]">
+                        {c.body}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <form onSubmit={handlePostComment} className="space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={commentAuthor || name}
+                    onChange={(e) => setCommentAuthor(e.target.value)}
+                    placeholder={t('poll.discussionAuthorPlaceholder')}
+                    className="apple-input w-[112px] shrink-0 px-2.5 py-1.5 text-[12px] text-[#17161b] placeholder:text-[#8a8d87]"
+                  />
+                  <input
+                    type="text"
+                    maxLength={400}
+                    value={commentBody}
+                    onChange={(e) => setCommentBody(e.target.value)}
+                    placeholder={t('poll.discussionPlaceholder')}
+                    className="apple-input min-w-0 flex-1 px-2.5 py-1.5 text-[12px] text-[#17161b] placeholder:text-[#8a8d87]"
+                  />
+                  <InkButton
+                    type="submit"
+                    variant="primary"
+                    size="xs"
+                    disabled={postingComment || !commentBody.trim()}
+                    aria-label={t('poll.discussionSend')}
+                  >
+                    <Send className="h-3 w-3" strokeWidth={1.85} />
+                  </InkButton>
+                </div>
+              </form>
             </div>
           )}
           </div>

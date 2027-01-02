@@ -62,7 +62,8 @@ export function zonedWallClockToUtcMs(
   minuteOfDay: number,
   fromTz: string,
 ): number {
-  const { year, month, day } = parseIsoDate(dateIso);
+  const concrete = isWeekdayKey(dateIso) ? nextDateForWeekdayKey(dateIso) : dateIso;
+  const { year, month, day } = parseIsoDate(concrete);
   const hh = Math.floor(minuteOfDay / 60);
   const mm = minuteOfDay % 60;
   const guessUtc = Date.UTC(year, month - 1, day, hh, mm, 0);
@@ -82,7 +83,8 @@ export function convertWallClock(
   if (!fromTz || !toTz || fromTz === toTz) {
     return { date: dateIso, hhmm, dayDelta: 0 };
   }
-  const utcMs = zonedWallClockToUtcMs(dateIso, hhmmToMinutes(hhmm), fromTz);
+  const concrete = isWeekdayKey(dateIso) ? nextDateForWeekdayKey(dateIso) : dateIso;
+  const utcMs = zonedWallClockToUtcMs(concrete, hhmmToMinutes(hhmm), fromTz);
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: toTz,
@@ -97,7 +99,7 @@ export function convertWallClock(
     const nextDate = `${get('year')}-${get('month')}-${get('day')}`;
     const rawH = get('hour');
     const nextHHMM = `${rawH === '24' ? '00' : rawH}:${get('minute')}`;
-    const origP = parseIsoDate(dateIso);
+    const origP = parseIsoDate(concrete);
     const nextP = parseIsoDate(nextDate);
     const origDay = Date.UTC(origP.year, origP.month - 1, origP.day);
     const nextDay = Date.UTC(nextP.year, nextP.month - 1, nextP.day);
