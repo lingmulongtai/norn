@@ -149,23 +149,8 @@ export function TopBar({
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-x-0 top-0 -z-10 h-full ${
-            resolvedTheme === 'dark'
-              ? hasCover
-                ? 'bg-gradient-to-b from-[#0f1014]/90 via-[#0f1014]/60 to-transparent backdrop-blur-[10px]'
-                : 'bg-gradient-to-b from-[#0f1014]/94 via-[#0f1014]/76 to-transparent'
-              : hasCover
-                ? 'bg-gradient-to-b from-[#f9fbf8]/90 via-[#f9fbf8]/60 to-transparent backdrop-blur-[10px]'
-                : 'bg-gradient-to-b from-[#f9fbf8]/94 via-[#f9fbf8]/76 to-transparent'
+            hasCover ? 'topbar-scrim-cover' : 'topbar-scrim'
           }`}
-          style={
-            hasCover
-              ? {
-                  maskImage: 'linear-gradient(180deg, black 0%, black 72%, transparent 100%)',
-                  WebkitMaskImage:
-                    'linear-gradient(180deg, black 0%, black 72%, transparent 100%)',
-                }
-              : undefined
-          }
         />
       )}
       <div
