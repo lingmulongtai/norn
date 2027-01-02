@@ -1,9 +1,9 @@
-import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { Check } from 'lucide-react';
 import { formatCustomSlotLabel, makeSlotKey } from '../lib/dates';
 import { useI18n } from '../lib/i18n';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
 import type { Availability, CustomSlotOption, SlotAggregate } from '../types';
+import { InkButton } from './gooey';
 import type { HeatmapFilter } from './LiquidCalendar';
 
 interface CustomSlotsGridProps {
@@ -104,23 +104,19 @@ export function CustomSlotsGrid({
               {statusText}
             </span>
             {mode === 'answer' && !readOnly && slots.length > 1 && (
-              <GlassButton
-                type="button"
-                onClick={selectAll}
-                className="text-[12px] font-medium"
-              >
+              <InkButton variant="secondary" size="xs" onClick={selectAll}>
                 {t('custom.selectAll')}
-              </GlassButton>
+              </InkButton>
             )}
             {actionLabel && onAction && (
-              <GlassButton
-                type="button"
+              <InkButton
+                variant="secondary"
+                size="sm"
                 disabled={actionDisabled}
                 onClick={onAction}
-                className="text-[12.5px] font-medium"
               >
                 {actionLabel}
-              </GlassButton>
+              </InkButton>
             )}
           </div>
         </div>

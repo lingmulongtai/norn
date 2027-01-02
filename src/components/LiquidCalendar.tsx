@@ -1,8 +1,3 @@
-import {
-  GlassButton,
-  GlassToolbar,
-  GlassToolbarButton,
-} from '@glass-hq/liquid-glass/react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -24,6 +19,7 @@ import {
   LiquidMetaballCanvas,
   type CellLiquidTarget,
 } from './LiquidMetaballCanvas';
+import { InkButton } from './gooey';
 
 export type CalendarMode = 'answer' | 'heatmap' | 'create';
 export type HeatmapFilter = 'all' | 'majority' | 'best';
@@ -375,22 +371,30 @@ export function LiquidCalendar({
             <h2 className="whitespace-nowrap text-[17px] font-semibold tracking-[-0.025em] text-[#17161b] tabular-nums sm:text-[22px]">
               {monthHeading}
             </h2>
-            <GlassToolbar aria-label={t('calendar.switchMonthAria')}>
-              <GlassToolbarButton
-                type="button"
+            <div
+              role="group"
+              aria-label={t('calendar.switchMonthAria')}
+              className="inline-flex items-center gap-0.5 rounded-full bg-[var(--surface-chip)] p-[2.5px] ring-1 ring-[var(--hairline)]"
+            >
+              <InkButton
+                variant="ghost"
+                size="xs"
+                round
                 aria-label={t('calendar.prevMonthAria')}
                 onClick={() => handleMonthStep(-1)}
               >
-                <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
-              </GlassToolbarButton>
-              <GlassToolbarButton
-                type="button"
+                <ChevronLeft className="h-4 w-4" strokeWidth={1.85} />
+              </InkButton>
+              <InkButton
+                variant="ghost"
+                size="xs"
+                round
                 aria-label={t('calendar.nextMonthAria')}
                 onClick={() => handleMonthStep(1)}
               >
-                <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
-              </GlassToolbarButton>
-            </GlassToolbar>
+                <ChevronRight className="h-4 w-4" strokeWidth={1.85} />
+              </InkButton>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
@@ -407,15 +411,13 @@ export function LiquidCalendar({
                   </span>
                 </span>
                 {onFinishPickingDeadline && (
-                  <GlassButton
-                    type="button"
-                    tint={theme === 'dark' ? '#f4f6f3' : '#17161b'}
-                    style={{ color: theme === 'dark' ? '#14151a' : '#fefffd' }}
+                  <InkButton
+                    variant="primary"
+                    size="sm"
                     onClick={onFinishPickingDeadline}
-                    className="text-[12.5px] font-medium"
                   >
                     {t('common.done')}
-                  </GlassButton>
+                  </InkButton>
                 )}
               </>
             ) : (
@@ -424,14 +426,14 @@ export function LiquidCalendar({
                   {statusText}
                 </span>
                 {actionLabel && onAction && (
-                  <GlassButton
-                    type="button"
+                  <InkButton
+                    variant="secondary"
+                    size="sm"
                     disabled={actionDisabled}
                     onClick={onAction}
-                    className="text-[13px] font-medium"
                   >
                     {actionLabel}
-                  </GlassButton>
+                  </InkButton>
                 )}
               </>
             )}

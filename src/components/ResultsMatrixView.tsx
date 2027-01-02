@@ -1,4 +1,3 @@
-import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { Check, Copy, Star } from 'lucide-react';
 import { useMemo } from 'react';
 import {
@@ -7,6 +6,7 @@ import {
 } from '../lib/dates';
 import { useI18n } from '../lib/i18n';
 import type { PollEvent, SlotAggregate } from '../types';
+import { InkButton } from './gooey';
 
 interface ResultsMatrixViewProps {
   event: PollEvent;
@@ -97,14 +97,14 @@ export function ResultsMatrixView({
               {t('matrix.requiredHint')}
             </p>
           </div>
-          <GlassButton
-            type="button"
+          <InkButton
+            variant="secondary"
+            size="sm"
             onClick={() => void handleCopyCsv()}
-            className="shrink-0 text-[12px] font-medium"
           >
             <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>{t('matrix.copyCsv')}</span>
-          </GlassButton>
+          </InkButton>
         </div>
 
         {event.responses.length === 0 || slotKeys.length === 0 ? (

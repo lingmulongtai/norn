@@ -1,4 +1,3 @@
-import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { Hand, Move } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -21,7 +20,7 @@ import {
   LiquidMetaballCanvas,
   type CellLiquidTarget,
 } from './LiquidMetaballCanvas';
-import { GooeyTabItem, GooeyTabs } from './gooey';
+import { GooeyTabItem, GooeyTabs, InkButton } from './gooey';
 
 interface LiquidTimeGridProps {
   mode: 'answer' | 'heatmap';
@@ -480,14 +479,14 @@ export function LiquidTimeGrid({
               {statusText}
             </span>
             {actionLabel && onAction && (
-              <GlassButton
-                type="button"
+              <InkButton
+                variant="secondary"
+                size="sm"
                 disabled={actionDisabled}
                 onClick={onAction}
-                className="text-[13px] font-medium"
               >
                 {actionLabel}
-              </GlassButton>
+              </InkButton>
             )}
           </div>
         </div>
