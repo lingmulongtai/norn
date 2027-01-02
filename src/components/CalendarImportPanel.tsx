@@ -1,8 +1,3 @@
-import { refreshGlass } from '@glass-hq/liquid-glass';
-import {
-  GlassButton,
-  GlassSwitch,
-} from '@glass-hq/liquid-glass/react';
 import {
   Calendar,
   Check,
@@ -27,9 +22,8 @@ import {
 } from '../lib/calendarSync';
 import { useI18n } from '../lib/i18n';
 import { parseIcsText, type ExternalCalendarEvent } from '../lib/icsParser';
-import { useTheme } from '../lib/theme';
 import type { PollEvent } from '../types';
-import { GooeyTabItem, GooeyTabs } from './gooey';
+import { GooeySwitch, GooeyTabItem, GooeyTabs, InkButton } from './gooey';
 
 interface CalendarImportPanelProps {
   event: PollEvent;
@@ -63,9 +57,6 @@ export function CalendarImportPanel({
   onToast,
 }: CalendarImportPanelProps) {
   const { locale, t } = useI18n();
-  const { resolved: theme } = useTheme();
-  const primaryTint = theme === 'dark' ? '#f4f6f3' : '#17161b';
-  const primaryColor = theme === 'dark' ? '#14151a' : '#fefffd';
   const [open, setOpen] = useState(false);
   const [settledOpen, setSettledOpen] = useState(false);
   const [tab, setTab] = useState<SourceTab>('ical');
@@ -204,7 +195,6 @@ export function CalendarImportPanel({
         onTransitionEnd={(e) => {
           if (e.propertyName === 'grid-template-rows') {
             if (open) setSettledOpen(true);
-            refreshGlass();
           }
         }}
       >
@@ -235,25 +225,18 @@ export function CalendarImportPanel({
                 {/* Primary 1-click Google OAuth sync */}
                 <div>
                   <div className="flex items-center gap-2">
-                    <GlassButton
-                      type="button"
-                      tint={primaryTint}
-                      style={
-                        {
-                          color: primaryColor,
-                          width: '100%',
-                          '--lg-button-height': '36px',
-                        } as React.CSSProperties
-                      }
+                    <InkButton
+                      variant="primary"
+                      size="md"
                       disabled={busyLoading}
                       onClick={() => void handleGoogleOauth()}
-                      className="flex-1 text-[12.5px] font-medium"
+                      className="flex-1"
                     >
                       <Link2 className="h-3.5 w-3.5" strokeWidth={1.85} />
                       <span>
                         {busyLoading ? t('cal.googleLoading') : t('cal.googleConnect')}
                       </span>
-                    </GlassButton>
+                    </InkButton>
                     {!import.meta.env.VITE_GOOGLE_CLIENT_ID && (
                       <button
                         type="button"
@@ -337,13 +320,14 @@ export function CalendarImportPanel({
                       placeholder="https://calendar.google.com/.../basic.ics"
                       className="apple-input min-w-0 flex-1 px-3 py-2 text-[12.5px] text-[#17161b] placeholder:text-[#8a8d87]"
                     />
-                    <GlassButton
+                    <InkButton
                       type="submit"
+                      variant="secondary"
+                      size="sm"
                       disabled={busyLoading || !icalUrl.trim()}
-                      className="shrink-0 text-[12px] font-medium"
                     >
                       {busyLoading ? t('cal.loadingBtn') : t('cal.loadBtn')}
-                    </GlassButton>
+                    </InkButton>
                   </div>
                 </form>
               </div>
@@ -403,14 +387,15 @@ export function CalendarImportPanel({
                 <p className="text-[12px] leading-relaxed text-[#5e605c]">
                   {t('cal.sampleDesc')}
                 </p>
-                <GlassButton
-                  type="button"
+                <InkButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handleLoadSample}
-                  className="w-full text-[12.5px] font-medium"
+                  className="w-full"
                 >
                   <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
                   <span>{t('cal.sampleBtn')}</span>
-                </GlassButton>
+                </InkButton>
               </div>
             )}
 
@@ -459,7 +444,7 @@ export function CalendarImportPanel({
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11.5px] text-[#5e605c]">{t('cal.allDayLabel')}</span>
-                    <GlassSwitch
+                    <GooeySwitch
                       checked={treatAllDayAsBusy}
                       onCheckedChange={onChangeTreatAllDay}
                       aria-label={t('cal.allDayAria')}
@@ -469,23 +454,18 @@ export function CalendarImportPanel({
 
                 {/* Auto-Fill Actions */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <GlassButton
-                    type="button"
-                    tint={primaryTint}
-                    style={{ color: primaryColor }}
+                  <InkButton
+                    variant="primary"
+                    size="sm"
                     onClick={onAutoFillFree}
-                    className="flex-1 text-[12px] font-medium"
+                    className="flex-1"
                   >
                     <Wand2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>{t('cal.autoFillBtn')}</span>
-                  </GlassButton>
-                  <GlassButton
-                    type="button"
-                    onClick={onPruneBusy}
-                    className="text-[12px] font-medium"
-                  >
+                  </InkButton>
+                  <InkButton variant="secondary" size="sm" onClick={onPruneBusy}>
                     {t('cal.pruneBusyBtn')}
-                  </GlassButton>
+                  </InkButton>
                 </div>
               </div>
             )}

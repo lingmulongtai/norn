@@ -1,4 +1,3 @@
-import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { Check, ChevronsUpDown } from 'lucide-react';
 import {
   useCallback,
@@ -7,10 +6,10 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { InkButton } from './gooey';
 
 interface GlassTimePickerProps {
   value: string;
@@ -179,24 +178,14 @@ export function GlassTimePicker({
 
   return (
     <div ref={triggerWrapRef} className="inline-flex" onKeyDown={handleKeyDown}>
-      <GlassButton
-        type="button"
+      <InkButton
+        variant="secondary"
+        size={compact ? 'xs' : 'sm'}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         onClick={() => setOpen((v) => !v)}
-        style={
-          compact
-            ? ({
-                '--lg-button-height': '28px',
-                '--lg-button-padding': '9px',
-              } as CSSProperties)
-            : ({
-                '--lg-button-height': '32px',
-                '--lg-button-padding': '12px',
-              } as CSSProperties)
-        }
       >
         <span
           className={`tabular-nums font-medium ${
@@ -209,7 +198,7 @@ export function GlassTimePicker({
           className={`shrink-0 opacity-50 ${compact ? 'h-3 w-3' : 'h-3.5 w-3.5'}`}
           strokeWidth={1.75}
         />
-      </GlassButton>
+      </InkButton>
 
       {open &&
         pos &&

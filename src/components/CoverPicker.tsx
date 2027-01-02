@@ -1,4 +1,3 @@
-import { GlassButton } from '@glass-hq/liquid-glass/react';
 import {
   Check,
   Image as ImageIcon,
@@ -20,7 +19,13 @@ import {
 } from '../lib/covers';
 import { useI18n } from '../lib/i18n';
 import type { CoverCredit } from '../types';
-import { GooeySearchBar, GooeyTabItem, GooeyTabs, type GooeySearchItem } from './gooey';
+import {
+  GooeySearchBar,
+  GooeyTabItem,
+  GooeyTabs,
+  InkButton,
+  type GooeySearchItem,
+} from './gooey';
 
 type PickerTab = 'preset' | 'search' | 'upload';
 
@@ -440,32 +445,26 @@ export function CoverPicker({ value, credit, onChange, onToast }: CoverPickerPro
                   {t('cover.ogSyncHint')}
                 </div>
               </div>
-              <GlassButton
-                type="button"
+              <InkButton
+                variant="secondary"
+                size="xs"
                 disabled={uploading}
                 onClick={() => inputRef.current?.click()}
-                style={
-                  {
-                    '--lg-button-height': '30px',
-                    '--lg-button-padding': '10px',
-                  } as React.CSSProperties
-                }
-                className="shrink-0 text-[11.5px] font-medium"
               >
                 {uploading ? t('cover.uploading') : t('cover.changeBtn')}
-              </GlassButton>
+              </InkButton>
             </div>
           ) : (
-            <GlassButton
-              type="button"
+            <InkButton
+              variant="secondary"
+              size="md"
               disabled={uploading}
               onClick={() => inputRef.current?.click()}
-              style={{ width: '100%', '--lg-button-height': '36px' } as React.CSSProperties}
-              className="text-[12px] font-medium"
+              className="w-full"
             >
               <Upload className="h-3.5 w-3.5" strokeWidth={1.8} />
               <span>{uploading ? t('cover.uploading') : t('cover.uploadBtn')}</span>
-            </GlassButton>
+            </InkButton>
           )}
         </div>
       )}

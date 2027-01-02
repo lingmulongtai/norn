@@ -1,9 +1,3 @@
-import { refreshGlass } from '@glass-hq/liquid-glass';
-import {
-  GlassButton,
-  GlassGroup,
-  GlassSwitch,
-} from '@glass-hq/liquid-glass/react';
 import {
   Calendar as CalendarIcon,
   ChevronDown,
@@ -39,7 +33,6 @@ import {
 } from '../lib/dates';
 import { getDefaultPeriods, getPhotoPeriods, useI18n } from '../lib/i18n';
 import type { ExternalCalendarEvent } from '../lib/icsParser';
-import { useTheme } from '../lib/theme';
 import type {
   Availability,
   CoverCredit,
@@ -54,7 +47,14 @@ import { CalendarImportPanel } from './CalendarImportPanel';
 import { CoverPicker } from './CoverPicker';
 import { CustomSlotsGrid } from './CustomSlotsGrid';
 import { GlassTimePicker } from './GlassTimePicker';
-import { GooeyMorphCard, GooeyTabItem, GooeyTabs, type GooeyMorphItem } from './gooey';
+import {
+  GooeyMorphCard,
+  GooeySwitch,
+  GooeyTabItem,
+  GooeyTabs,
+  InkButton,
+  type GooeyMorphItem,
+} from './gooey';
 import { LiquidCalendar } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 
@@ -131,14 +131,10 @@ export function CreateEventView({
   onToast,
 }: CreateEventViewProps) {
   const { locale, t } = useI18n();
-  const { resolved: theme } = useTheme();
   const isEditMode = Boolean(editingEvent);
   const seed = editingEvent ?? initialTemplate;
   const initialDeadline = splitDeadline(editingEvent?.deadline);
   const granularityLocked = Boolean(editingEvent && editingEvent.responseCount > 0);
-
-  const primaryTint = theme === 'dark' ? '#f4f6f3' : '#17161b';
-  const primaryColor = theme === 'dark' ? '#14151a' : '#fefffd';
 
   const [initialSeedTitle, setInitialSeedTitle] = useState(() =>
     editingEvent
@@ -222,14 +218,6 @@ export function CreateEventView({
 
   // Advanced options
   const calendarSectionRef = useRef<HTMLElement | null>(null);
-  const scrollRafRef = useRef<number | null>(null);
-  const handlePanelScroll = () => {
-    if (scrollRafRef.current !== null) return;
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      refreshGlass();
-    });
-  };
   const [advancedOpen, setAdvancedOpen] = useState(() =>
     Boolean(
       editingEvent?.deadline ||
@@ -795,7 +783,6 @@ export function CreateEventView({
           {headerSlot}
           <section
             ref={calendarSectionRef}
-            onScroll={handlePanelScroll}
             className="studio-scroll w-full flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1"
           >
             {/* Compact mobile title so user immediately knows screen purpose without redundant blurb */}
@@ -832,22 +819,22 @@ export function CreateEventView({
 
               {leftTab === 'dates' && !pickingDeadline && (
                 <div className="ml-auto inline-flex items-center gap-2">
-                  <GlassGroup spacing={6} className="hidden items-center gap-2 sm:inline-flex">
-                    <GlassButton
-                      type="button"
+                  <div className="hidden items-center gap-1.5 sm:inline-flex">
+                    <InkButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => applyPreset(getMonthWeekends(month))}
-                      className="text-[12px] font-medium"
                     >
                       {t('create.presetWeekends')}
-                    </GlassButton>
-                    <GlassButton
-                      type="button"
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => applyPreset(getMonthDates(month))}
-                      className="text-[12px] font-medium"
                     >
                       {t('create.presetAllMonth')}
-                    </GlassButton>
-                  </GlassGroup>
+                    </InkButton>
+                  </div>
                   <GooeyMorphCard
                     title={t('create.quickTitle')}
                     ariaLabel={t('create.quickAria')}
@@ -1034,10 +1021,7 @@ export function CreateEventView({
           </div>
 
           <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-            <div
-              onScroll={handlePanelScroll}
-              className="studio-scroll flex-1 space-y-4 px-4 py-4 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:py-4"
-            >
+            <div className="studio-scroll flex-1 space-y-4 px-4 py-4 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:py-4">
             {/* Event Title */}
             <div>
               <label
@@ -1153,34 +1137,22 @@ export function CreateEventView({
                   <span className="text-[12.5px] font-medium text-[#5e605c]">
                     {t('create.periodsLabel')}
                   </span>
-                  <GlassGroup spacing={4} className="inline-flex items-center gap-1.5">
-                    <GlassButton
-                      type="button"
-                      style={
-                        {
-                          '--lg-button-height': '26px',
-                          '--lg-button-padding': '10px',
-                        } as React.CSSProperties
-                      }
+                  <div className="inline-flex items-center gap-1.5">
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
                       onClick={() => setPeriods(getDefaultPeriods(locale))}
-                      className="text-[11.5px] font-medium"
                     >
                       {t('create.presetPeriodStandard')}
-                    </GlassButton>
-                    <GlassButton
-                      type="button"
-                      style={
-                        {
-                          '--lg-button-height': '26px',
-                          '--lg-button-padding': '10px',
-                        } as React.CSSProperties
-                      }
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
                       onClick={() => setPeriods(getPhotoPeriods(locale))}
-                      className="text-[11.5px] font-medium"
                     >
                       {t('create.presetPeriodPhoto')}
-                    </GlassButton>
-                  </GlassGroup>
+                    </InkButton>
+                  </div>
                 </div>
 
                 <div className="divide-y divide-black/[0.06]">
@@ -1238,20 +1210,10 @@ export function CreateEventView({
 
                 {periods.length < 6 && (
                   <div className="border-t border-black/[0.06] px-3.5 py-2.5">
-                    <GlassButton
-                      type="button"
-                      style={
-                        {
-                          '--lg-button-height': '28px',
-                          '--lg-button-padding': '11px',
-                        } as React.CSSProperties
-                      }
-                      onClick={addPeriod}
-                      className="text-[12px] font-medium"
-                    >
+                    <InkButton variant="secondary" size="xs" onClick={addPeriod}>
                       <Plus className="h-3.5 w-3.5" strokeWidth={2} />
                       <span>{t('create.addPeriod')}</span>
-                    </GlassButton>
+                    </InkButton>
                   </div>
                 )}
               </div>
@@ -1409,7 +1371,6 @@ export function CreateEventView({
                 onTransitionEnd={(e) => {
                   if (e.propertyName === 'grid-template-rows') {
                     if (advancedOpen) setAdvancedSettledOpen(true);
-                    refreshGlass();
                   }
                 }}
               >
@@ -1439,7 +1400,7 @@ export function CreateEventView({
                             {t('create.showResultsDesc')}
                           </div>
                         </div>
-                        <GlassSwitch
+                        <GooeySwitch
                           checked={showResultsToParticipants}
                           onCheckedChange={setShowResultsToParticipants}
                           aria-label={t('create.showResultsTitle')}
@@ -1461,7 +1422,7 @@ export function CreateEventView({
                                 {t('create.anonymizeDesc')}
                               </div>
                             </div>
-                            <GlassSwitch
+                            <GooeySwitch
                               checked={anonymizeResponses}
                               onCheckedChange={setAnonymizeResponses}
                               aria-label={t('create.anonymizeTitle')}
@@ -1481,7 +1442,7 @@ export function CreateEventView({
                           {t('create.allowMultiDesc')}
                         </div>
                       </div>
-                      <GlassSwitch
+                      <GooeySwitch
                         checked={allowMultipleResponses}
                         onCheckedChange={setAllowMultipleResponses}
                         aria-label={t('create.allowMultiTitle')}
@@ -1498,7 +1459,7 @@ export function CreateEventView({
                           {t('create.allowMaybeDesc')}
                         </div>
                       </div>
-                      <GlassSwitch
+                      <GooeySwitch
                         checked={allowMaybe}
                         onCheckedChange={setAllowMaybe}
                         aria-label={t('create.allowMaybeAria')}
@@ -1564,20 +1525,12 @@ export function CreateEventView({
                               <X className="h-3.5 w-3.5" strokeWidth={2} />
                             </button>
                           )}
-                          <GlassButton
-                            type="button"
+                          <InkButton
+                            variant={pickingDeadline ? 'primary' : 'secondary'}
+                            size="xs"
                             aria-pressed={pickingDeadline}
                             aria-label={t('create.deadlinePickAria')}
-                            tint={pickingDeadline ? primaryTint : undefined}
-                            style={
-                              {
-                                ...(pickingDeadline ? { color: primaryColor } : {}),
-                                '--lg-button-height': '30px',
-                                '--lg-button-padding': '11px',
-                              } as React.CSSProperties
-                            }
                             onClick={togglePickingDeadline}
-                            className="text-[12px] font-medium"
                           >
                             {pickingDeadline ? (
                               <>
@@ -1597,7 +1550,7 @@ export function CreateEventView({
                                 <span>{t('create.deadlinePickBtn')}</span>
                               </>
                             )}
-                          </GlassButton>
+                          </InkButton>
                         </div>
                       </div>
 
@@ -1732,27 +1685,16 @@ export function CreateEventView({
             <div className="shrink-0 border-t border-[var(--hairline)] px-4 pt-3 pb-4 lg:px-[22px] lg:pt-3.5 lg:pb-5">
               <div className="flex items-center gap-2">
                 {isEditMode && onCancelEdit && (
-                  <GlassButton
-                    type="button"
-                    style={{ '--lg-button-height': '42px' } as React.CSSProperties}
-                    onClick={onCancelEdit}
-                    className="shrink-0 text-[13.5px] font-medium"
-                  >
+                  <InkButton variant="secondary" size="lg" onClick={onCancelEdit}>
                     {t('common.cancel')}
-                  </GlassButton>
+                  </InkButton>
                 )}
-                <GlassButton
+                <InkButton
                   type="submit"
-                  tint={primaryTint}
-                  style={
-                    {
-                      color: primaryColor,
-                      width: '100%',
-                      '--lg-button-height': '42px',
-                    } as React.CSSProperties
-                  }
+                  variant="primary"
+                  size="lg"
                   disabled={submitting || !canSubmit}
-                  className="flex-1 text-[14px] font-medium"
+                  className="flex-1"
                 >
                   {submitting
                     ? isEditMode
@@ -1761,7 +1703,7 @@ export function CreateEventView({
                     : isEditMode
                       ? t('create.submitSave')
                       : t('create.submitCreate')}
-                </GlassButton>
+                </InkButton>
               </div>
               {!canSubmit && title.trim() && (
                 <p className="mt-1.5 text-center text-[12px] text-[#8a8d87]">
