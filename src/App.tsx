@@ -1,6 +1,5 @@
 import { glassDrawn } from '@glass-hq/liquid-glass';
 import {
-  GlassButton,
   GlassProgressiveBlur,
   GlassProvider,
   GlassSurface,
@@ -8,6 +7,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CreateEventView } from './components/CreateEventView';
 import { EventBackgroundLayer } from './components/EventBackgroundLayer';
+import { InkButton } from './components/gooey';
 import { PrivacyPolicyView, TermsView } from './components/LegalPages';
 import { MyEventsView, type MyEventItem } from './components/MyEventsView';
 import { NornMark } from './components/NornMark';
@@ -567,13 +567,13 @@ export function App() {
               <p className="text-[15px] text-[#5e605c]">
                 {error ?? t('app.notFound')}
               </p>
-              <GlassButton
-                tint={theme === 'dark' ? '#f4f6f3' : '#17161b'}
-                style={{ color: theme === 'dark' ? '#14151a' : '#fefffd' }}
+              <InkButton
+                variant="primary"
+                size="md"
                 onClick={() => navigate({ kind: 'new' })}
               >
                 {t('app.createNewBtn')}
-              </GlassButton>
+              </InkButton>
             </div>
           ) : route.kind === 'edit' ? (
             <CreateEventView

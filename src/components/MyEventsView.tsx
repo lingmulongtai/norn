@@ -1,12 +1,4 @@
 import {
-  GlassButton,
-  GlassMenu,
-  GlassMenuItem,
-  GlassMenuPopup,
-  GlassMenuSeparator,
-  GlassMenuTrigger,
-} from '@glass-hq/liquid-glass/react';
-import {
   CalendarCheck2,
   Check,
   ChevronDown,
@@ -38,8 +30,11 @@ import type { PollSummary, ScheduleGranularity } from '../types';
 import {
   GooeyMorphCard,
   GooeySearchBar,
+  InkButton,
+  InkMenu,
   type GooeyMorphItem,
   type GooeySearchItem,
+  type InkMenuEntry,
 } from './gooey';
 import { NornMark } from './NornMark';
 
@@ -221,8 +216,6 @@ export function MyEventsView({
 }: MyEventsViewProps) {
   const { locale, t } = useI18n();
   const { resolved: theme } = useTheme();
-  const primaryTint = theme === 'dark' ? '#f4f6f3' : '#17161b';
-  const primaryColor = theme === 'dark' ? '#14151a' : '#fefffd';
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -339,20 +332,10 @@ export function MyEventsView({
             triggerSize={36}
             cardWidth={276}
           />
-          <GlassButton
-            tint={primaryTint}
-            style={
-              {
-                color: primaryColor,
-                '--lg-button-height': '36px',
-                '--lg-button-padding': '15px',
-              } as React.CSSProperties
-            }
-            onClick={onCreateNew}
-          >
+          <InkButton variant="primary" size="md" onClick={onCreateNew}>
             <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-            <span className="text-[13px] font-medium">{t('home.createBtn')}</span>
-          </GlassButton>
+            <span>{t('home.createBtn')}</span>
+          </InkButton>
         </div>
       </div>
 
@@ -372,20 +355,10 @@ export function MyEventsView({
             </p>
             <p className="mt-2 text-[12px] text-[#8a8d87]">{t('home.emptyNote')}</p>
             <div className="mt-6 flex justify-center">
-              <GlassButton
-                tint={primaryTint}
-                style={
-                  {
-                    color: primaryColor,
-                    '--lg-button-height': '42px',
-                    '--lg-button-padding': '22px',
-                  } as React.CSSProperties
-                }
-                onClick={onCreateNew}
-              >
+              <InkButton variant="primary" size="lg" onClick={onCreateNew}>
                 <Plus className="h-4 w-4" strokeWidth={2.2} />
-                <span className="text-[14px] font-medium">{t('home.emptyCta')}</span>
-              </GlassButton>
+                <span>{t('home.emptyCta')}</span>
+              </InkButton>
             </div>
           </div>
 
@@ -508,81 +481,81 @@ export function MyEventsView({
                         </div>
                       </div>
 
-                      {/* Quiet 2-icon control cluster: Copy Invite URL + Native Liquid Glass Overflow Menu */}
+                      {/* Quiet 2-icon control cluster: Copy Invite URL + Paper & Ink Overflow Menu */}
                       <div
                         onClick={(e) => e.stopPropagation()}
                         className="flex shrink-0 items-center gap-1.5"
                       >
-                        <GlassButton
-                          type="button"
+                        <InkButton
+                          variant="secondary"
+                          size="sm"
+                          round
                           aria-label={t('home.copyInviteAria')}
                           title={t('home.copyInviteAria')}
                           onClick={() => handleCopyClick(summary.id)}
-                          className="lg-round"
                         >
                           {isCopied ? (
                             <Check className="h-3.5 w-3.5" strokeWidth={2} />
                           ) : (
                             <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                           )}
-                        </GlassButton>
+                        </InkButton>
 
-                        <GlassMenu>
-                          <GlassMenuTrigger
-                            aria-label={t('home.moreActionsAria')}
-                            className="lg-round"
-                          >
-                            <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.9} />
-                          </GlassMenuTrigger>
-                          <GlassMenuPopup
-                            aria-label={t('home.moreActionsAria')}
-                            align="end"
-                            style={{ '--lg-menu-width': '208px' } as React.CSSProperties}
-                          >
-                            <GlassMenuItem
-                              icon={<Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />}
-                              onSelect={() => onSelectEvent(summary.id, 'answer')}
-                            >
-                              {mine ? t('home.editAnswer') : t('home.answer')}
-                            </GlassMenuItem>
-                            <GlassMenuItem
-                              icon={<Eye className="h-3.5 w-3.5" strokeWidth={1.75} />}
-                              onSelect={() => onSelectEvent(summary.id, 'results')}
-                            >
-                              {t('home.viewResults')}
-                            </GlassMenuItem>
-                            {role === 'creator' && (
-                              <GlassMenuItem
-                                icon={<SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />}
-                                onSelect={() => onEditEvent(summary.id)}
-                              >
-                                {t('home.editEvent')}
-                              </GlassMenuItem>
-                            )}
-                            <GlassMenuItem
-                              icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
-                              onSelect={() => onCopyTemplate(summary.id)}
-                            >
-                              {t('home.duplicate')}
-                            </GlassMenuItem>
-                            <GlassMenuSeparator />
-                            {role === 'creator' ? (
-                              <GlassMenuItem
-                                icon={<Trash2 className="h-3.5 w-3.5 text-[#d93025]" strokeWidth={1.75} />}
-                                onSelect={() => setConfirmDeleteId(summary.id)}
-                              >
-                                <span className="text-[#d93025]">{t('common.delete')}</span>
-                              </GlassMenuItem>
-                            ) : (
-                              <GlassMenuItem
-                                icon={<EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />}
-                                onSelect={() => onHideEvent(summary.id)}
-                              >
-                                {t('home.hide')}
-                              </GlassMenuItem>
-                            )}
-                          </GlassMenuPopup>
-                        </GlassMenu>
+                        <InkMenu
+                          ariaLabel={t('home.moreActionsAria')}
+                          triggerIcon={<MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.9} />}
+                          items={[
+                            {
+                              id: 'answer',
+                              label: mine ? t('home.editAnswer') : t('home.answer'),
+                              icon: <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onSelectEvent(summary.id, 'answer'),
+                            },
+                            {
+                              id: 'results',
+                              label: t('home.viewResults'),
+                              icon: <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onSelectEvent(summary.id, 'results'),
+                            },
+                            ...(role === 'creator'
+                              ? [
+                                  {
+                                    id: 'edit',
+                                    label: t('home.editEvent'),
+                                    icon: (
+                                      <SlidersHorizontal
+                                        className="h-3.5 w-3.5"
+                                        strokeWidth={1.75}
+                                      />
+                                    ),
+                                    onSelect: () => onEditEvent(summary.id),
+                                  } satisfies InkMenuEntry,
+                                ]
+                              : []),
+                            {
+                              id: 'duplicate',
+                              label: t('home.duplicate'),
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onCopyTemplate(summary.id),
+                            },
+                            role === 'creator'
+                              ? {
+                                  id: 'delete',
+                                  label: t('common.delete'),
+                                  icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  destructive: true,
+                                  separatorBefore: true,
+                                  onSelect: () => setConfirmDeleteId(summary.id),
+                                }
+                              : {
+                                  id: 'hide',
+                                  label: t('home.hide'),
+                                  icon: <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  separatorBefore: true,
+                                  onSelect: () => onHideEvent(summary.id),
+                                },
+                          ]}
+                        />
                       </div>
                     </div>
 
@@ -630,25 +603,24 @@ export function MyEventsView({
                           {t('home.deleteConfirmMsg')}
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <GlassButton
-                            type="button"
+                          <InkButton
+                            variant="secondary"
+                            size="xs"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="text-[12px]"
                           >
                             {t('common.cancel')}
-                          </GlassButton>
-                          <GlassButton
-                            type="button"
+                          </InkButton>
+                          <InkButton
+                            variant="danger"
+                            size="xs"
                             disabled={isDeleting}
-                            style={{ color: '#d93025' }}
                             onClick={() => void handleDeleteConfirm(summary.id, creatorToken)}
-                            className="text-[12px] font-medium"
                           >
                             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                             <span>
                               {isDeleting ? t('home.deleting') : t('home.confirmDelete')}
                             </span>
-                          </GlassButton>
+                          </InkButton>
                         </div>
                       </div>
                     )}

@@ -1,6 +1,6 @@
-import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { ArrowLeft, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useI18n, type Locale } from '../lib/i18n';
+import { InkButton } from './gooey';
 
 interface LegalPageProps {
   onBack: () => void;
@@ -445,10 +445,10 @@ export function PrivacyPolicyView({ onBack }: LegalPageProps) {
   return (
     <main className="mx-auto w-full max-w-[760px] px-4 pt-2 pb-16 sm:px-8 sm:pt-4">
       <div className="mb-5">
-        <GlassButton type="button" onClick={onBack} className="text-[12.5px] font-medium">
+        <InkButton variant="secondary" size="sm" onClick={onBack}>
           <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.85} />
           <span>{t('legal.back')}</span>
-        </GlassButton>
+        </InkButton>
       </div>
 
       <article className="apple-group-card space-y-7 p-6 sm:p-8">
@@ -598,10 +598,10 @@ export function TermsView({ onBack }: LegalPageProps) {
   return (
     <main className="mx-auto w-full max-w-[760px] px-4 pt-2 pb-16 sm:px-8 sm:pt-4">
       <div className="mb-5">
-        <GlassButton type="button" onClick={onBack} className="text-[12.5px] font-medium">
+        <InkButton variant="secondary" size="sm" onClick={onBack}>
           <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.85} />
           <span>{t('legal.back')}</span>
-        </GlassButton>
+        </InkButton>
       </div>
 
       <article className="apple-group-card space-y-6 p-6 sm:p-8">
