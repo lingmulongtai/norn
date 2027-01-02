@@ -1,6 +1,7 @@
 import { deleteEvent, getEvent, updateEvent } from '../../../server/store.js';
 import type {
   CoverCredit,
+  PollKind,
   ResultsVisibility,
   ScheduleGranularity,
   ScheduleKind,
@@ -50,6 +51,7 @@ export async function PATCH(request: Request): Promise<Response> {
       title: typeof body.title === 'string' ? body.title : undefined,
       description: typeof body.description === 'string' ? body.description : undefined,
       granularity: body.granularity as ScheduleGranularity | undefined,
+      pollKind: body.pollKind as PollKind | undefined,
       scheduleKind: body.scheduleKind as ScheduleKind | undefined,
       timeConfig:
         body.timeConfig && typeof body.timeConfig === 'object'
@@ -72,6 +74,16 @@ export async function PATCH(request: Request): Promise<Response> {
           ? body.maxVotesPerSlot
           : undefined,
       singleChoice: typeof body.singleChoice === 'boolean' ? body.singleChoice : undefined,
+      requiredHeadcount:
+        body.requiredHeadcount === null || typeof body.requiredHeadcount === 'number'
+          ? body.requiredHeadcount
+          : undefined,
+      shiftRoles: Array.isArray(body.shiftRoles) ? body.shiftRoles.map(String) : undefined,
+      shiftAssignments:
+        body.shiftAssignments && typeof body.shiftAssignments === 'object'
+          ? (body.shiftAssignments as Record<string, string[]>)
+          : undefined,
+      notifyShiftsPublished: Boolean(body.notifyShiftsPublished),
       webhookUrl:
         body.webhookUrl === null || typeof body.webhookUrl === 'string'
           ? body.webhookUrl

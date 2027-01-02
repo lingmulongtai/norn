@@ -34,6 +34,11 @@ export async function POST(request: Request): Promise<Response> {
         body.marks && typeof body.marks === 'object'
           ? (body.marks as Record<string, Availability>)
           : {},
+      roleTag: typeof body.roleTag === 'string' ? body.roleTag : undefined,
+      maxShifts:
+        body.maxShifts === null || typeof body.maxShifts === 'number'
+          ? body.maxShifts
+          : undefined,
       editToken:
         typeof body.editToken === 'string'
           ? body.editToken

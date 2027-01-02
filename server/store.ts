@@ -14,6 +14,7 @@ import {
   type PollComment,
   type PollEvent,
   type PollExtraConfig,
+  type PollKind,
   type PollResponse,
   type PollSummary,
   type ResultsVisibility,
@@ -42,12 +43,16 @@ interface StoredPollEvent
     | 'isOrganizer'
     | 'resultsRestricted'
   > {
+  pollKind: PollKind;
   scheduleKind: ScheduleKind;
   allowPreferred: boolean;
   location: string;
   expectedMembers: string[];
   maxVotesPerSlot: number | null;
   singleChoice: boolean;
+  requiredHeadcount: number | null;
+  shiftRoles: string[];
+  shiftAssignments: Record<string, string[]>;
   webhookUrl: string | null;
   passcodeHash: string | null;
   creatorTokenHash?: string | null;
@@ -88,8 +93,72 @@ const DOW_LABELS_JA: Record<string, string> = {
   'dow:7': '毎週日曜',
 };
 
+function sanitizePollKind(raw?: string | null): PollKind {
+  return raw === 'shift' ? 'shift' : 'schedule';
+}
+
 function sanitizeScheduleKind(raw?: string | null): ScheduleKind {
   return raw === 'weekdays' ? 'weekdays' : 'dates';
+}
+
+function sanitizeRequiredHeadcount(raw?: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 1) return null;
+  return Math.min(50, Math.floor(num));
+}
+
+function sanitizeShiftRoles(raw?: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, 24);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+function sanitizeRoleTag(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().slice(0, 24);
+  return clean || undefined;
+}
+
+function sanitizeMaxShifts(raw?: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 1) return null;
+  return Math.min(100, Math.floor(num));
+}
+
+function sanitizeShiftAssignments(
+  raw: unknown,
+  validResponseIds?: Set<string>,
+): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, string[]> = {};
+  for (const [slotKey, ids] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof slotKey !== 'string' || slotKey.length > 64 || !Array.isArray(ids)) continue;
+    const seen = new Set<string>();
+    const clean: string[] = [];
+    for (const id of ids) {
+      if (typeof id !== 'string' || !id.trim()) continue;
+      if (validResponseIds && !validResponseIds.has(id)) continue;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      clean.push(id);
+      if (clean.length >= 50) break;
+    }
+    if (clean.length > 0) out[slotKey] = clean;
+  }
+  return out;
 }
 
 function isCandidateDateKey(key: string, scheduleKind: ScheduleKind): boolean {
@@ -127,12 +196,17 @@ function sanitizeMaxVotesPerSlot(raw?: unknown): number | null {
 
 function buildExtraConfig(ev: StoredPollEvent): PollExtraConfig {
   return {
+    pollKind: ev.pollKind,
     scheduleKind: ev.scheduleKind,
     allowPreferred: ev.allowPreferred,
     location: ev.location || undefined,
     expectedMembers: ev.expectedMembers.length > 0 ? ev.expectedMembers : undefined,
     maxVotesPerSlot: ev.maxVotesPerSlot,
     singleChoice: ev.singleChoice,
+    requiredHeadcount: ev.requiredHeadcount,
+    shiftRoles: ev.shiftRoles.length > 0 ? ev.shiftRoles : undefined,
+    shiftAssignments:
+      Object.keys(ev.shiftAssignments).length > 0 ? ev.shiftAssignments : undefined,
   };
 }
 
@@ -377,6 +451,7 @@ function normalizeEvent(
       raw.granularity === 'custom'
         ? raw.granularity
         : 'date',
+    pollKind: sanitizePollKind(raw.pollKind),
     scheduleKind: sanitizeScheduleKind(raw.scheduleKind),
     timeConfig: sanitizeTimeConfig(raw.timeConfig, DEFAULT_TIME_CONFIG),
     candidateDates: Array.isArray(raw.candidateDates) ? raw.candidateDates : [],
@@ -387,6 +462,9 @@ function normalizeEvent(
     expectedMembers: sanitizeExpectedMembers(raw.expectedMembers),
     maxVotesPerSlot: sanitizeMaxVotesPerSlot(raw.maxVotesPerSlot),
     singleChoice: Boolean(raw.singleChoice),
+    requiredHeadcount: sanitizeRequiredHeadcount(raw.requiredHeadcount),
+    shiftRoles: sanitizeShiftRoles(raw.shiftRoles),
+    shiftAssignments: sanitizeShiftAssignments(raw.shiftAssignments),
     webhookUrl:
       typeof raw.webhookUrl === 'string' && raw.webhookUrl.trim().startsWith('https://')
         ? raw.webhookUrl.trim().slice(0, 512)
@@ -463,6 +541,8 @@ function toPublicEvent(ev: StoredPollEvent, auth?: ViewerAuth): PollEvent {
       hasPasscode: Boolean(r.passcodeHash),
       isMine: matchesResponseOwner(r, auth),
       anonymized: false,
+      roleTag: r.roleTag,
+      maxShifts: r.maxShifts ?? null,
     }));
   } else if (ev.resultsVisibility === 'anonymous') {
     publicResponses = rawResponses.map((r, idx) => {
@@ -476,6 +556,8 @@ function toPublicEvent(ev: StoredPollEvent, auth?: ViewerAuth): PollEvent {
         hasPasscode: Boolean(r.passcodeHash),
         isMine: mine,
         anonymized: !mine,
+        roleTag: r.roleTag,
+        maxShifts: mine ? (r.maxShifts ?? null) : null,
       };
     });
   } else {
@@ -492,7 +574,20 @@ function toPublicEvent(ev: StoredPollEvent, auth?: ViewerAuth): PollEvent {
         hasPasscode: Boolean(r.passcodeHash),
         isMine: true,
         anonymized: false,
+        roleTag: r.roleTag,
+        maxShifts: r.maxShifts ?? null,
       }));
+  }
+
+  let publicShiftAssignments: Record<string, string[]> = ev.shiftAssignments;
+  if (resultsRestricted) {
+    const mineIds = new Set(publicResponses.map((r) => r.id));
+    const filtered: Record<string, string[]> = {};
+    for (const [k, ids] of Object.entries(ev.shiftAssignments)) {
+      const kept = ids.filter((id) => mineIds.has(id));
+      if (kept.length > 0) filtered[k] = kept;
+    }
+    publicShiftAssignments = filtered;
   }
 
   const publicComments: PollComment[] = resultsRestricted
@@ -506,6 +601,7 @@ function toPublicEvent(ev: StoredPollEvent, auth?: ViewerAuth): PollEvent {
 
   return {
     ...rest,
+    shiftAssignments: publicShiftAssignments,
     hasPasscode: Boolean(passcodeHash),
     hasWebhook: Boolean(webhookUrl),
     responses: publicResponses,
@@ -525,6 +621,7 @@ function toSummary(e: StoredPollEvent, responseCountOverride?: number): PollSumm
     id: e.id,
     title: e.title,
     granularity: e.granularity,
+    pollKind: e.pollKind,
     scheduleKind: e.scheduleKind,
     defaultMonth: e.defaultMonth,
     timeZone: e.timeZone,
@@ -608,6 +705,9 @@ async function ensurePostgresSchema(): Promise<void> {
       await sql`
         CREATE INDEX IF NOT EXISTS idx_norn_responses_event_id
         ON norn_responses(event_id, created_at)
+      `;
+      await sql`
+        ALTER TABLE norn_responses ADD COLUMN IF NOT EXISTS meta JSONB
       `;
       await sql`
         CREATE TABLE IF NOT EXISTS norn_comments (
@@ -709,6 +809,7 @@ function rowToStoredEvent(
     title: String(row.title),
     description: String(row.description ?? ''),
     granularity: String(row.granularity ?? 'date') as ScheduleGranularity,
+    pollKind: sanitizePollKind(extra.pollKind),
     scheduleKind: sanitizeScheduleKind(extra.scheduleKind),
     timeConfig: (row.time_config ?? DEFAULT_TIME_CONFIG) as TimeConfig,
     candidateDates: Array.isArray(row.candidate_dates)
@@ -722,6 +823,9 @@ function rowToStoredEvent(
     expectedMembers: sanitizeExpectedMembers(extra.expectedMembers),
     maxVotesPerSlot: sanitizeMaxVotesPerSlot(extra.maxVotesPerSlot),
     singleChoice: Boolean(extra.singleChoice),
+    requiredHeadcount: sanitizeRequiredHeadcount(extra.requiredHeadcount),
+    shiftRoles: sanitizeShiftRoles(extra.shiftRoles),
+    shiftAssignments: sanitizeShiftAssignments(extra.shiftAssignments),
     webhookUrl: row.webhook_url ? String(row.webhook_url) : null,
     deadline: row.deadline ? String(row.deadline) : null,
     closed: Boolean(row.closed),
@@ -758,6 +862,10 @@ function rowToStoredComment(row: Record<string, unknown>): PollComment {
 }
 
 function rowToStoredResponse(row: Record<string, unknown>): StoredPollResponse {
+  const meta =
+    row.meta && typeof row.meta === 'object'
+      ? (row.meta as { roleTag?: string; maxShifts?: number | null })
+      : {};
   return {
     id: String(row.id),
     name: String(row.name),
@@ -765,6 +873,8 @@ function rowToStoredResponse(row: Record<string, unknown>): StoredPollResponse {
     marks: (row.marks && typeof row.marks === 'object'
       ? row.marks
       : {}) as Record<string, Availability>,
+    roleTag: sanitizeRoleTag(meta.roleTag),
+    maxShifts: sanitizeMaxShifts(meta.maxShifts),
     editTokenHash: row.edit_token_hash ? String(row.edit_token_hash) : null,
     passcodeHash: row.passcode_hash ? String(row.passcode_hash) : null,
     createdAt:
@@ -945,6 +1055,7 @@ export async function createEvent(input: {
   title: string;
   description?: string;
   granularity?: ScheduleGranularity;
+  pollKind?: PollKind;
   scheduleKind?: ScheduleKind;
   timeConfig?: Partial<TimeConfig>;
   candidateDates: string[];
@@ -956,6 +1067,8 @@ export async function createEvent(input: {
   expectedMembers?: string[];
   maxVotesPerSlot?: number | null;
   singleChoice?: boolean;
+  requiredHeadcount?: number | null;
+  shiftRoles?: string[];
   webhookUrl?: string | null;
   deadline?: string | null;
   resultsVisibility?: ResultsVisibility;
@@ -981,6 +1094,7 @@ export async function createEvent(input: {
     input.granularity === 'custom'
       ? input.granularity
       : 'date';
+  const pollKind = sanitizePollKind(input.pollKind);
   const scheduleKind: ScheduleKind =
     granularity === 'custom' ? 'dates' : sanitizeScheduleKind(input.scheduleKind);
 
@@ -1007,6 +1121,7 @@ export async function createEvent(input: {
     title: input.title.trim().slice(0, 80) || '無題の日程調整',
     description: (input.description ?? '').trim().slice(0, 400),
     granularity,
+    pollKind,
     scheduleKind,
     timeConfig,
     candidateDates: sortedDates,
@@ -1018,6 +1133,12 @@ export async function createEvent(input: {
     expectedMembers: sanitizeExpectedMembers(input.expectedMembers),
     maxVotesPerSlot: sanitizeMaxVotesPerSlot(input.maxVotesPerSlot),
     singleChoice: Boolean(input.singleChoice),
+    requiredHeadcount:
+      pollKind === 'shift'
+        ? (sanitizeRequiredHeadcount(input.requiredHeadcount) ?? 2)
+        : sanitizeRequiredHeadcount(input.requiredHeadcount),
+    shiftRoles: sanitizeShiftRoles(input.shiftRoles),
+    shiftAssignments: {},
     webhookUrl: cleanWebhookUrl,
     deadline: input.deadline && DEADLINE_RE.test(input.deadline) ? input.deadline : null,
     closed: false,
@@ -1076,6 +1197,8 @@ export async function upsertResponse(
     name: string;
     comment?: string;
     marks: Record<string, Availability>;
+    roleTag?: string;
+    maxShifts?: number | null;
     editToken?: string;
     responsePasscode?: string;
     newResponsePasscode?: string;
@@ -1090,6 +1213,8 @@ export async function upsertResponse(
   const cleanName = input.name.trim().slice(0, 32);
   if (!cleanName) return { error: '名前を入力してください', status: 400 };
   const cleanComment = (input.comment ?? '').trim().slice(0, 200);
+  const cleanRoleTag = sanitizeRoleTag(input.roleTag);
+  const cleanMaxShifts = sanitizeMaxShifts(input.maxShifts);
 
   const auth: ViewerAuth = {
     creatorToken: input.creatorToken,
@@ -1208,6 +1333,8 @@ export async function upsertResponse(
         name: cleanName,
         comment: cleanComment,
         marks: cleanMarks,
+        roleTag: cleanRoleTag,
+        maxShifts: cleanMaxShifts,
         editTokenHash: nextEditTokenHash,
         passcodeHash: nextPasscodeHash,
         updatedAt: now,
@@ -1234,6 +1361,8 @@ export async function upsertResponse(
       name: cleanName,
       comment: cleanComment,
       marks: cleanMarks,
+      roleTag: cleanRoleTag,
+      maxShifts: cleanMaxShifts,
       editTokenHash: hashEditToken(editToken),
       passcodeHash:
         input.newResponsePasscode && input.newResponsePasscode.trim()
@@ -1253,14 +1382,19 @@ export async function upsertResponse(
 
     const sql = getSql();
     const { target } = outcome;
+    const metaPayload =
+      target.roleTag || target.maxShifts
+        ? JSON.stringify({ roleTag: target.roleTag, maxShifts: target.maxShifts ?? null })
+        : null;
     if (outcome.mode === 'insert') {
       await sql`
         INSERT INTO norn_responses (
-          id, event_id, name, comment, marks, edit_token_hash, passcode_hash,
+          id, event_id, name, comment, marks, meta, edit_token_hash, passcode_hash,
           created_at, updated_at
         ) VALUES (
           ${target.id}, ${eventId}, ${target.name}, ${target.comment},
           ${JSON.stringify(target.marks)}::jsonb,
+          ${metaPayload}::jsonb,
           ${target.editTokenHash ?? null}, ${target.passcodeHash ?? null},
           ${target.createdAt ?? target.updatedAt}::timestamptz,
           ${target.updatedAt}::timestamptz
@@ -1272,6 +1406,7 @@ export async function upsertResponse(
         SET name = ${target.name},
             comment = ${target.comment},
             marks = ${JSON.stringify(target.marks)}::jsonb,
+            meta = ${metaPayload}::jsonb,
             edit_token_hash = ${target.editTokenHash ?? null},
             passcode_hash = ${target.passcodeHash ?? null},
             updated_at = ${target.updatedAt}::timestamptz
@@ -1315,6 +1450,8 @@ export async function upsertResponse(
         updatedAt: target.updatedAt,
         hasPasscode: Boolean(target.passcodeHash),
         isMine: true,
+        roleTag: target.roleTag,
+        maxShifts: target.maxShifts ?? null,
       },
       editToken: outcome.newEditToken,
     };
@@ -1370,6 +1507,8 @@ export async function upsertResponse(
         updatedAt: outcome.target.updatedAt,
         hasPasscode: Boolean(outcome.target.passcodeHash),
         isMine: true,
+        roleTag: outcome.target.roleTag,
+        maxShifts: outcome.target.maxShifts ?? null,
       },
       editToken: outcome.newEditToken,
     };
@@ -1430,6 +1569,23 @@ export async function deleteResponse(
 
     const sql = getSql();
     await sql`DELETE FROM norn_responses WHERE id = ${responseId} AND event_id = ${eventId}`;
+    // Also prune deleted responseId from shiftAssignments if present
+    let changedAssign = false;
+    const prunedAssign: Record<string, string[]> = {};
+    for (const [k, ids] of Object.entries(ev.shiftAssignments)) {
+      const next = ids.filter((id) => id !== responseId);
+      if (next.length !== ids.length) changedAssign = true;
+      if (next.length > 0) prunedAssign[k] = next;
+    }
+    if (changedAssign) {
+      ev.shiftAssignments = prunedAssign;
+      await sql`
+        UPDATE norn_events
+        SET extra_config = ${JSON.stringify(buildExtraConfig(ev))}::jsonb,
+            updated_at = NOW()
+        WHERE id = ${eventId}
+      `;
+    }
     const refreshed = await fetchStoredEventPg(eventId);
     if (!refreshed) return { error: 'イベントが見つかりません', status: 404 };
     return { event: toPublicEvent(refreshed, viewerAuth) };
@@ -1445,6 +1601,12 @@ export async function deleteResponse(
     if ('error' in perm) return perm;
 
     ev.responses = ev.responses.filter((r) => r.id !== responseId);
+    const prunedAssign: Record<string, string[]> = {};
+    for (const [k, ids] of Object.entries(ev.shiftAssignments)) {
+      const next = ids.filter((id) => id !== responseId);
+      if (next.length > 0) prunedAssign[k] = next;
+    }
+    ev.shiftAssignments = prunedAssign;
     writeLocalStore(store);
     return { event: toPublicEvent(ev, viewerAuth) };
   });
@@ -1456,6 +1618,7 @@ export async function updateEvent(
     title?: string;
     description?: string;
     granularity?: ScheduleGranularity;
+    pollKind?: PollKind;
     scheduleKind?: ScheduleKind;
     timeConfig?: Partial<TimeConfig>;
     candidateDates?: string[];
@@ -1467,6 +1630,10 @@ export async function updateEvent(
     expectedMembers?: string[];
     maxVotesPerSlot?: number | null;
     singleChoice?: boolean;
+    requiredHeadcount?: number | null;
+    shiftRoles?: string[];
+    shiftAssignments?: Record<string, string[]>;
+    notifyShiftsPublished?: boolean;
     webhookUrl?: string | null;
     deadline?: string | null;
     closed?: boolean;
@@ -1589,6 +1756,19 @@ export async function updateEvent(
     if (typeof input.singleChoice === 'boolean') {
       ev.singleChoice = input.singleChoice;
     }
+    if (input.pollKind !== undefined) {
+      ev.pollKind = sanitizePollKind(input.pollKind);
+    }
+    if (input.requiredHeadcount !== undefined) {
+      ev.requiredHeadcount = sanitizeRequiredHeadcount(input.requiredHeadcount);
+    }
+    if (input.shiftRoles !== undefined) {
+      ev.shiftRoles = sanitizeShiftRoles(input.shiftRoles);
+    }
+    if (input.shiftAssignments !== undefined) {
+      const validIds = new Set(ev.responses.map((r) => r.id));
+      ev.shiftAssignments = sanitizeShiftAssignments(input.shiftAssignments, validIds);
+    }
     if (validatedWebhook !== undefined) {
       ev.webhookUrl = validatedWebhook;
     }
@@ -1660,6 +1840,20 @@ export async function updateEvent(
         decidedSlotLabel: formatSlotForWebhook(ev, perm.newlyDecidedSlot),
         location: ev.location || undefined,
       });
+    } else if (input.notifyShiftsPublished && ev.webhookUrl) {
+      const req = Math.max(1, ev.requiredHeadcount ?? 1);
+      const keys = Object.keys(ev.shiftAssignments);
+      const filled = keys.filter((k) => (ev.shiftAssignments[k]?.length ?? 0) >= req).length;
+      const total = Math.max(keys.length, ev.candidateDates.length);
+      await dispatchPollWebhook(ev.webhookUrl, {
+        kind: 'shifts_published',
+        eventId: ev.id,
+        eventTitle: ev.title,
+        filledSlots: filled,
+        totalSlots: total,
+        shortageSlots: Math.max(0, total - filled),
+        location: ev.location || undefined,
+      });
     }
     return { event: toPublicEvent(ev, viewerAuth) };
   }
@@ -1677,6 +1871,20 @@ export async function updateEvent(
         eventId: ev.id,
         eventTitle: ev.title,
         decidedSlotLabel: formatSlotForWebhook(ev, perm.newlyDecidedSlot),
+        location: ev.location || undefined,
+      });
+    } else if (input.notifyShiftsPublished && ev.webhookUrl) {
+      const req = Math.max(1, ev.requiredHeadcount ?? 1);
+      const keys = Object.keys(ev.shiftAssignments);
+      const filled = keys.filter((k) => (ev.shiftAssignments[k]?.length ?? 0) >= req).length;
+      const total = Math.max(keys.length, ev.candidateDates.length);
+      await dispatchPollWebhook(ev.webhookUrl, {
+        kind: 'shifts_published',
+        eventId: ev.id,
+        eventTitle: ev.title,
+        filledSlots: filled,
+        totalSlots: total,
+        shortageSlots: Math.max(0, total - filled),
         location: ev.location || undefined,
       });
     }

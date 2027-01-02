@@ -163,12 +163,18 @@ export async function renderOgImageResponse(eventId?: string | null): Promise<Re
       : `回答 ${summary.responseCount}人`
     : '登録不要 · URL共有だけ';
   const deadlineText = summary?.deadline ? `締切 ${formatDeadline(summary.deadline)}` : null;
-  const modePill = summary ? granularityLabel(summary.granularity) : null;
+  const modePill = summary
+    ? summary.pollKind === 'shift'
+      ? `シフト募集 · ${granularityLabel(summary.granularity)}`
+      : granularityLabel(summary.granularity)
+    : null;
   const ctaText = summary?.closed
     ? '集計結果を見る →'
     : summary
-      ? 'タップして回答する →'
-      : '今すぐ日程調整をつくる →';
+      ? summary.pollKind === 'shift'
+        ? '希望シフトを入力する →'
+        : 'タップして回答する →'
+      : '今すぐ日程調整・シフト募集 →';
 
   // Resolve cover image if configured (uploaded cover, external stock photo, or curated preset)
   let coverPhotoDataUrl: string | null = null;

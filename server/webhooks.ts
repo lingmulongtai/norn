@@ -100,6 +100,15 @@ export type PollWebhookPayload =
       eventTitle: string;
       decidedSlotLabel: string;
       location?: string;
+    }
+  | {
+      kind: 'shifts_published';
+      eventId: string;
+      eventTitle: string;
+      filledSlots: number;
+      totalSlots: number;
+      shortageSlots: number;
+      location?: string;
     };
 
 function getPublicBaseUrl(): string {
@@ -116,6 +125,23 @@ function buildWebhookMessage(payload: PollWebhookPayload): {
   url: string;
 } {
   const url = `${getPublicBaseUrl()}/e/${encodeURIComponent(payload.eventId)}`;
+  if (payload.kind === 'shifts_published') {
+    const status =
+      payload.shortageSlots === 0
+        ? `全 ${payload.totalSlots} 枠が充足しました`
+        : `充足 ${payload.filledSlots}/${payload.totalSlots} 枠（不足 ${payload.shortageSlots} 枠）`;
+    const lines = [
+      `🗓️ シフト表が更新されました（${status}）`,
+      payload.location ? `📍 場所 / URL: ${payload.location}` : null,
+      `🔗 ${url}?view=results`,
+    ].filter(Boolean);
+    return {
+      title: `シフト確定・更新 — ${payload.eventTitle}`,
+      body: lines.join('\n'),
+      url: `${url}?view=results`,
+    };
+  }
+
   if (payload.kind === 'slot_decided') {
     const lines = [
       `📅 確定日程: **${payload.decidedSlotLabel}**`,
@@ -167,7 +193,10 @@ function formatWebhookBody(url: URL, payload: PollWebhookPayload): Record<string
           title: msg.title,
           description: msg.body,
           url: msg.url,
-          color: payload.kind === 'slot_decided' ? 0x16a34a : 0x17161b,
+          color:
+            payload.kind === 'slot_decided' || payload.kind === 'shifts_published'
+              ? 0x16a34a
+              : 0x17161b,
           footer: { text: 'norn — スケジューリング' },
           timestamp: new Date().toISOString(),
         },

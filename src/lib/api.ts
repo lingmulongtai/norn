@@ -3,6 +3,7 @@ import type {
   CoverCredit,
   PollComment,
   PollEvent,
+  PollKind,
   PollResponse,
   PollSummary,
   ResultsVisibility,
@@ -87,6 +88,7 @@ export async function createEventApi(payload: {
   title: string;
   description: string;
   granularity: ScheduleGranularity;
+  pollKind?: PollKind;
   scheduleKind?: ScheduleKind;
   timeConfig: TimeConfig;
   candidateDates: string[];
@@ -98,6 +100,8 @@ export async function createEventApi(payload: {
   expectedMembers?: string[];
   maxVotesPerSlot?: number | null;
   singleChoice?: boolean;
+  requiredHeadcount?: number | null;
+  shiftRoles?: string[];
   webhookUrl?: string | null;
   deadline: string | null;
   resultsVisibility: ResultsVisibility;
@@ -133,6 +137,8 @@ export async function submitResponseApi(
     name: string;
     comment: string;
     marks: Record<string, Availability>;
+    roleTag?: string;
+    maxShifts?: number | null;
     editToken?: string;
     responsePasscode?: string;
     newResponsePasscode?: string;
@@ -183,6 +189,7 @@ export async function updateEventApi(
     title?: string;
     description?: string;
     granularity?: ScheduleGranularity;
+    pollKind?: PollKind;
     scheduleKind?: ScheduleKind;
     timeConfig?: TimeConfig;
     candidateDates?: string[];
@@ -194,6 +201,10 @@ export async function updateEventApi(
     expectedMembers?: string[];
     maxVotesPerSlot?: number | null;
     singleChoice?: boolean;
+    requiredHeadcount?: number | null;
+    shiftRoles?: string[];
+    shiftAssignments?: Record<string, string[]>;
+    notifyShiftsPublished?: boolean;
     webhookUrl?: string | null;
     deadline?: string | null;
     closed?: boolean;

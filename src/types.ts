@@ -1,5 +1,6 @@
 export type ScheduleGranularity = 'date' | 'period' | 'time' | 'custom';
 export type ScheduleKind = 'dates' | 'weekdays';
+export type PollKind = 'schedule' | 'shift';
 export type Availability = 'preferred' | 'ok' | 'maybe';
 export type ResultsVisibility = 'public' | 'anonymous' | 'organizer_only';
 
@@ -49,6 +50,10 @@ export interface PollResponse {
   isMine?: boolean;
   /** True when name/comment were anonymized for this viewer */
   anonymized?: boolean;
+  /** Optional role/position tag chosen by staff in shift mode (e.g. "ホール", "キッチン") */
+  roleTag?: string;
+  /** Optional desired maximum number of shifts in shift mode */
+  maxShifts?: number | null;
 }
 
 export interface PollComment {
@@ -68,12 +73,16 @@ export interface CoverCredit {
 }
 
 export interface PollExtraConfig {
+  pollKind?: PollKind;
   scheduleKind?: ScheduleKind;
   allowPreferred?: boolean;
   location?: string;
   expectedMembers?: string[];
   maxVotesPerSlot?: number | null;
   singleChoice?: boolean;
+  requiredHeadcount?: number | null;
+  shiftRoles?: string[];
+  shiftAssignments?: Record<string, string[]>;
 }
 
 export interface PollEvent {
@@ -81,6 +90,8 @@ export interface PollEvent {
   title: string;
   description: string;
   granularity: ScheduleGranularity;
+  /** 'schedule' (find 1 best time) or 'shift' (collect availability & assign required headcount per slot) */
+  pollKind?: PollKind;
   /** 'dates' (calendar dates) or 'weekdays' (recurring Mon..Sun without specific dates) */
   scheduleKind?: ScheduleKind;
   timeConfig: TimeConfig;
@@ -101,6 +112,12 @@ export interface PollEvent {
   maxVotesPerSlot?: number | null;
   /** Restrict each respondent to pick at most one slot */
   singleChoice?: boolean;
+  /** Target staff count per slot in shift mode */
+  requiredHeadcount?: number | null;
+  /** Optional role/position tags selectable by respondents in shift mode */
+  shiftRoles?: string[];
+  /** Organizer-assigned response IDs per slot key (slotKey -> responseId[]) in shift mode */
+  shiftAssignments?: Record<string, string[]>;
   /** True when a server-side Discord/Slack/Teams notification webhook is configured (URL itself is never exposed) */
   hasWebhook?: boolean;
   deadline: string | null; // YYYY-MM-DD or YYYY-MM-DDTHH:MM
@@ -130,6 +147,7 @@ export interface PollSummary {
   id: string;
   title: string;
   granularity: ScheduleGranularity;
+  pollKind?: PollKind;
   scheduleKind?: ScheduleKind;
   defaultMonth: string;
   timeZone: string;

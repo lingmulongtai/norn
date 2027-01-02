@@ -21,6 +21,7 @@ import {
 import type {
   Availability,
   CoverCredit,
+  PollKind,
   ResultsVisibility,
   ScheduleGranularity,
   ScheduleKind,
@@ -206,6 +207,7 @@ function localApiPlugin(): Plugin {
             title: String(body.title ?? ''),
             description: typeof body.description === 'string' ? body.description : '',
             granularity: body.granularity as ScheduleGranularity | undefined,
+            pollKind: body.pollKind as PollKind | undefined,
             scheduleKind: body.scheduleKind as ScheduleKind | undefined,
             timeConfig:
               body.timeConfig && typeof body.timeConfig === 'object'
@@ -228,6 +230,11 @@ function localApiPlugin(): Plugin {
                 ? body.maxVotesPerSlot
                 : undefined,
             singleChoice: typeof body.singleChoice === 'boolean' ? body.singleChoice : false,
+            requiredHeadcount:
+              body.requiredHeadcount === null || typeof body.requiredHeadcount === 'number'
+                ? body.requiredHeadcount
+                : undefined,
+            shiftRoles: Array.isArray(body.shiftRoles) ? body.shiftRoles.map(String) : undefined,
             webhookUrl:
               body.webhookUrl === null || typeof body.webhookUrl === 'string'
                 ? body.webhookUrl
@@ -283,6 +290,7 @@ function localApiPlugin(): Plugin {
             title: typeof body.title === 'string' ? body.title : undefined,
             description: typeof body.description === 'string' ? body.description : undefined,
             granularity: body.granularity as ScheduleGranularity | undefined,
+            pollKind: body.pollKind as PollKind | undefined,
             scheduleKind: body.scheduleKind as ScheduleKind | undefined,
             timeConfig:
               body.timeConfig && typeof body.timeConfig === 'object'
@@ -307,6 +315,16 @@ function localApiPlugin(): Plugin {
                 : undefined,
             singleChoice:
               typeof body.singleChoice === 'boolean' ? body.singleChoice : undefined,
+            requiredHeadcount:
+              body.requiredHeadcount === null || typeof body.requiredHeadcount === 'number'
+                ? body.requiredHeadcount
+                : undefined,
+            shiftRoles: Array.isArray(body.shiftRoles) ? body.shiftRoles.map(String) : undefined,
+            shiftAssignments:
+              body.shiftAssignments && typeof body.shiftAssignments === 'object'
+                ? (body.shiftAssignments as Record<string, string[]>)
+                : undefined,
+            notifyShiftsPublished: Boolean(body.notifyShiftsPublished),
             webhookUrl:
               body.webhookUrl === null || typeof body.webhookUrl === 'string'
                 ? body.webhookUrl
@@ -373,6 +391,11 @@ function localApiPlugin(): Plugin {
               body.marks && typeof body.marks === 'object'
                 ? (body.marks as Record<string, Availability>)
                 : {},
+            roleTag: typeof body.roleTag === 'string' ? body.roleTag : undefined,
+            maxShifts:
+              body.maxShifts === null || typeof body.maxShifts === 'number'
+                ? body.maxShifts
+                : undefined,
             editToken:
               typeof body.editToken === 'string'
                 ? body.editToken

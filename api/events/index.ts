@@ -2,6 +2,7 @@ import { checkRateLimit, getClientIp } from '../../server/rateLimit.js';
 import { createEvent, listEventsByIds } from '../../server/store.js';
 import type {
   CoverCredit,
+  PollKind,
   ResultsVisibility,
   ScheduleGranularity,
   ScheduleKind,
@@ -41,6 +42,7 @@ export async function POST(request: Request): Promise<Response> {
       title: String(body.title ?? ''),
       description: typeof body.description === 'string' ? body.description : '',
       granularity: body.granularity as ScheduleGranularity | undefined,
+      pollKind: body.pollKind as PollKind | undefined,
       scheduleKind: body.scheduleKind as ScheduleKind | undefined,
       timeConfig:
         body.timeConfig && typeof body.timeConfig === 'object'
@@ -60,6 +62,11 @@ export async function POST(request: Request): Promise<Response> {
           ? body.maxVotesPerSlot
           : undefined,
       singleChoice: typeof body.singleChoice === 'boolean' ? body.singleChoice : false,
+      requiredHeadcount:
+        body.requiredHeadcount === null || typeof body.requiredHeadcount === 'number'
+          ? body.requiredHeadcount
+          : undefined,
+      shiftRoles: Array.isArray(body.shiftRoles) ? body.shiftRoles.map(String) : undefined,
       webhookUrl:
         body.webhookUrl === null || typeof body.webhookUrl === 'string'
           ? body.webhookUrl
