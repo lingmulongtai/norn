@@ -1,11 +1,8 @@
-import { refreshGlass } from '@glass-hq/liquid-glass';
-import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { Check, Copy, Share2, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { useI18n } from '../lib/i18n';
-import { useTheme } from '../lib/theme';
-import { GooeyTabItem, GooeyTabs } from './gooey';
+import { GooeyTabItem, GooeyTabs, InkButton } from './gooey';
 
 interface QrShareDialogProps {
   open: boolean;
@@ -29,7 +26,6 @@ export function QrShareDialog({
   onToast,
 }: QrShareDialogProps) {
   const { t } = useI18n();
-  const { resolved } = useTheme();
   const [kind, setKind] = useState<'answer' | 'results' | 'manage'>('answer');
   const [qrSvg, setQrSvg] = useState<string>('');
   const [copied, setCopied] = useState(false);
@@ -43,13 +39,11 @@ export function QrShareDialog({
 
   useEffect(() => {
     if (!open) return;
-    const raf = requestAnimationFrame(() => refreshGlass());
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
     };
   }, [open, onClose]);
@@ -115,14 +109,15 @@ export function QrShareDialog({
           <h2 className="truncate text-[16px] font-semibold tracking-[-0.02em] text-[#17161b]">
             {t('qr.heading')}
           </h2>
-          <GlassButton
-            type="button"
+          <InkButton
+            variant="secondary"
+            size="sm"
+            round
             aria-label={t('common.close')}
             onClick={onClose}
-            className="lg-round"
           >
             <X className="h-3.5 w-3.5" strokeWidth={1.85} />
-          </GlassButton>
+          </InkButton>
         </div>
 
         <div className="mt-3">
@@ -158,12 +153,11 @@ export function QrShareDialog({
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <GlassButton
-            type="button"
-            tint={resolved === 'dark' ? '#f4f6f3' : '#17161b'}
-            style={{ color: resolved === 'dark' ? '#14151a' : '#fefffd' }}
+          <InkButton
+            variant="primary"
+            size="md"
             onClick={() => void copyText(activeUrl, t('qr.toastCopiedUrl'))}
-            className="flex-1 text-[12.5px] font-medium"
+            className="flex-1"
           >
             {copied ? (
               <Check className="h-3.5 w-3.5" strokeWidth={2} />
@@ -171,27 +165,28 @@ export function QrShareDialog({
               <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
             )}
             <span>{t('qr.copyUrl')}</span>
-          </GlassButton>
+          </InkButton>
 
           {kind === 'answer' && (
-            <GlassButton
-              type="button"
+            <InkButton
+              variant="secondary"
+              size="md"
               onClick={() => void copyText(inviteMessage, t('qr.toastCopiedInvite'))}
-              className="text-[12.5px] font-medium"
             >
               <span>{t('qr.copyInviteText')}</span>
-            </GlassButton>
+            </InkButton>
           )}
 
           {canNativeShare && (
-            <GlassButton
-              type="button"
+            <InkButton
+              variant="secondary"
+              size="md"
+              round
               aria-label={t('qr.nativeShare')}
               onClick={() => void handleNativeShare()}
-              className="lg-round"
             >
               <Share2 className="h-3.5 w-3.5" strokeWidth={1.8} />
-            </GlassButton>
+            </InkButton>
           )}
         </div>
       </div>

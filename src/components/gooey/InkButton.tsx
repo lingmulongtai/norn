@@ -1,4 +1,4 @@
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 
 export type InkButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type InkButtonSize = 'xs' | 'sm' | 'md' | 'lg';
@@ -12,12 +12,12 @@ interface BaseProps {
 }
 
 type ButtonProps = BaseProps &
-  Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'className'> & {
+  Omit<ComponentPropsWithRef<'button'>, 'children' | 'className'> & {
     href?: undefined;
   };
 
 type AnchorProps = BaseProps &
-  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'children' | 'className'> & {
+  Omit<ComponentPropsWithRef<'a'>, 'children' | 'className'> & {
     href: string;
   };
 
@@ -60,7 +60,7 @@ export function InkButton(props: InkButtonProps) {
 
   if ('href' in props && typeof props.href === 'string') {
     const anchorProps = rest as Omit<
-      AnchorHTMLAttributes<HTMLAnchorElement>,
+      ComponentPropsWithRef<'a'>,
       'children' | 'className'
     >;
     return (
@@ -71,7 +71,7 @@ export function InkButton(props: InkButtonProps) {
   }
 
   const buttonProps = rest as Omit<
-    ButtonHTMLAttributes<HTMLButtonElement>,
+    ComponentPropsWithRef<'button'>,
     'children' | 'className'
   >;
   return (

@@ -1,8 +1,3 @@
-import { refreshGlass } from '@glass-hq/liquid-glass';
-import {
-  GlassButton,
-  GlassGroup,
-} from '@glass-hq/liquid-glass/react';
 import {
   CalendarPlus,
   Check,
@@ -28,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ApiError,
   deleteResponseApi,
@@ -64,11 +59,16 @@ import {
   getTrackedEvent,
   setSavedIdentity,
 } from '../lib/localHistory';
-import { useTheme } from '../lib/theme';
 import type { Availability, CandidateBlock, PollEvent, PollResponse } from '../types';
 import { CalendarImportPanel } from './CalendarImportPanel';
 import { CustomSlotsGrid } from './CustomSlotsGrid';
-import { GooeyMorphCard, GooeyTabItem, GooeyTabs, type GooeyMorphItem } from './gooey';
+import {
+  GooeyMorphCard,
+  GooeyTabItem,
+  GooeyTabs,
+  InkButton,
+  type GooeyMorphItem,
+} from './gooey';
 import { LiquidCalendar, type HeatmapFilter } from './LiquidCalendar';
 import { LiquidTimeGrid } from './LiquidTimeGrid';
 import { QrShareDialog } from './QrShareDialog';
@@ -129,9 +129,6 @@ export function PollView({
   onToast,
 }: PollViewProps) {
   const { locale, t } = useI18n();
-  const { resolved: theme } = useTheme();
-  const primaryTint = theme === 'dark' ? '#f4f6f3' : '#17161b';
-  const primaryColor = theme === 'dark' ? '#14151a' : '#fefffd';
 
   const [month, setMonth] = useState<string>(event.defaultMonth);
   const [brush, setBrush] = useState<Availability>('ok');
@@ -185,14 +182,6 @@ export function PollView({
   const [bufferMinutes, setBufferMinutes] = useState<number>(30);
   const [treatAllDayAsBusy, setTreatAllDayAsBusy] = useState<boolean>(true);
   const [hoveredBusyKey, setHoveredBusyKey] = useState<string | null>(null);
-  const scrollRafRef = useRef<number | null>(null);
-  const handlePanelScroll = useCallback(() => {
-    if (scrollRafRef.current !== null) return;
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      refreshGlass();
-    });
-  }, []);
 
   const closed = isEventClosed(event);
   const creatorToken = getTrackedEvent(event.id)?.creatorToken;
@@ -939,10 +928,7 @@ export function PollView({
         {/* Left primary stage: Embedded TopBar + Mode Switcher + Stationary Double-Bezel Liquid Surface */}
         <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
           {headerSlot}
-          <section
-            onScroll={handlePanelScroll}
-            className="studio-scroll w-full flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1"
-          >
+          <section className="studio-scroll w-full flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
             {/* Mobile-only Event Identity Header (placed ABOVE tabs & calendar so guests immediately see what poll this is) */}
             <div className="cover-side-panel mb-3.5 px-4 py-3.5 lg:hidden">
               <div className="flex items-start justify-between gap-2.5">
@@ -951,26 +937,28 @@ export function PollView({
                 </h1>
                 {(isOrganizer || event.hasPasscode) && (
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <GlassButton
-                      type="button"
+                    <InkButton
+                      variant="secondary"
+                      size="sm"
+                      round
                       onClick={onEditEvent}
                       aria-label={t('poll.editEventAria')}
-                      className="lg-round"
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    </GlassButton>
-                    <GlassButton
-                      type="button"
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="sm"
+                      round
                       onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
                       aria-label={closed ? t('poll.reopenTitle') : t('poll.closeTitle')}
-                      className="lg-round"
                     >
                       {closed ? (
                         <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
                       ) : (
                         <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} />
                       )}
-                    </GlassButton>
+                    </InkButton>
                   </div>
                 )}
               </div>
@@ -1042,27 +1030,24 @@ export function PollView({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <GlassButton
-                      render={
-                        <a
-                          href={buildGoogleCalendarUrl(event, event.decidedSlot)}
-                          target="_blank"
-                          rel="noreferrer"
-                        />
-                      }
-                      className="text-[11.5px] font-medium"
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
+                      href={buildGoogleCalendarUrl(event, event.decidedSlot)}
+                      target="_blank"
+                      rel="noreferrer"
                     >
                       <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>Google</span>
-                    </GlassButton>
-                    <GlassButton
-                      type="button"
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
                       onClick={() => downloadIcsFile(event, event.decidedSlot!)}
-                      className="text-[11.5px] font-medium"
                     >
                       <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>.ics</span>
-                    </GlassButton>
+                    </InkButton>
                   </div>
                 </div>
               )}
@@ -1076,51 +1061,46 @@ export function PollView({
                   <span className="ml-1.5 text-[#5e605c]">{t('poll.createdBannerSub')}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <GlassButton
-                    type="button"
-                    tint={primaryTint}
-                    style={{ color: primaryColor }}
+                  <InkButton
+                    variant="primary"
+                    size="xs"
                     onClick={() => onCopyUrl('answer')}
-                    className="text-[12px] font-medium"
                   >
                     <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>{t('poll.copyAnswerBtn')}</span>
-                  </GlassButton>
-                  <GlassButton
-                    type="button"
+                  </InkButton>
+                  <InkButton
+                    variant="secondary"
+                    size="xs"
                     onClick={() => void copyPlainText(inviteMessage, t('qr.toastCopiedInvite'))}
-                    className="text-[12px] font-medium"
                   >
                     <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>{t('qr.copyInviteText')}</span>
-                  </GlassButton>
-                  <GlassButton
-                    type="button"
-                    onClick={onOpenQr}
-                    className="text-[12px] font-medium"
-                  >
+                  </InkButton>
+                  <InkButton variant="secondary" size="xs" onClick={onOpenQr}>
                     <QrCode className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>QR</span>
-                  </GlassButton>
+                  </InkButton>
                   {manageUrl && (
-                    <GlassButton
-                      type="button"
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
                       onClick={() => onCopyUrl('manage')}
-                      className="text-[12px] font-medium"
                     >
                       <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>{t('poll.copyManageBtn')}</span>
-                    </GlassButton>
+                    </InkButton>
                   )}
                   {onDismissCreated && (
-                    <GlassButton
-                      type="button"
+                    <InkButton
+                      variant="ghost"
+                      size="xs"
+                      round
                       aria-label={t('common.close')}
                       onClick={onDismissCreated}
-                      className="lg-round"
                     >
                       <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    </GlassButton>
+                    </InkButton>
                   )}
                 </div>
               </div>
@@ -1270,15 +1250,14 @@ export function PollView({
                       placeholder={t('poll.passcodePlaceholder')}
                       className="apple-input min-w-0 flex-1 px-3 py-2 text-[13px]"
                     />
-                    <GlassButton
+                    <InkButton
                       type="submit"
-                      tint={primaryTint}
-                      style={{ color: primaryColor }}
+                      variant="primary"
+                      size="sm"
                       disabled={unlocking || !unlockPasscode.trim()}
-                      className="shrink-0 text-[12.5px] font-medium"
                     >
                       {t('poll.unlockBtn')}
-                    </GlassButton>
+                    </InkButton>
                   </form>
                 )}
               </div>
@@ -1486,21 +1465,21 @@ export function PollView({
               </h1>
               {(isOrganizer || event.hasPasscode) && (
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <GlassButton
-                    type="button"
+                  <InkButton
+                    variant="secondary"
+                    size="xs"
                     onClick={onEditEvent}
                     aria-label={t('poll.editEventAria')}
                     title={t('poll.editEventAria')}
-                    className="text-[12px] font-medium"
                   >
                     <SlidersHorizontal className="h-3 w-3" strokeWidth={1.75} />
                     <span>{t('common.edit')}</span>
-                  </GlassButton>
-                  <GlassButton
-                    type="button"
+                  </InkButton>
+                  <InkButton
+                    variant="secondary"
+                    size="xs"
                     onClick={() => triggerOrganizerAction({ type: 'toggleClose' })}
                     title={closed ? t('poll.reopenTitle') : t('poll.closeTitle')}
-                    className="text-[12px] font-medium"
                   >
                     {closed ? (
                       <>
@@ -1513,7 +1492,7 @@ export function PollView({
                         <span>{t('poll.statusOpen')}</span>
                       </>
                     )}
-                  </GlassButton>
+                  </InkButton>
                 </div>
               )}
             </div>
@@ -1609,29 +1588,26 @@ export function PollView({
                       {formatSlotKeyJa(event, event.decidedSlot, locale, displayTz)}
                     </div>
                   </div>
-                  <GlassGroup spacing={6} className="flex items-center gap-1.5">
-                    <GlassButton
-                      render={
-                        <a
-                          href={buildGoogleCalendarUrl(event, event.decidedSlot)}
-                          target="_blank"
-                          rel="noreferrer"
-                        />
-                      }
-                      className="text-[12px] font-medium"
+                  <div className="flex items-center gap-1.5">
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
+                      href={buildGoogleCalendarUrl(event, event.decidedSlot)}
+                      target="_blank"
+                      rel="noreferrer"
                     >
                       <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>Google</span>
-                    </GlassButton>
-                    <GlassButton
-                      type="button"
+                    </InkButton>
+                    <InkButton
+                      variant="secondary"
+                      size="xs"
                       onClick={() => downloadIcsFile(event, event.decidedSlot!)}
-                      className="text-[12px] font-medium"
                     >
                       <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
                       <span>.ics</span>
-                    </GlassButton>
-                  </GlassGroup>
+                    </InkButton>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -1715,10 +1691,7 @@ export function PollView({
             </div>
           )}
 
-          <div
-            onScroll={handlePanelScroll}
-            className="studio-scroll flex-1 px-4 pt-1 pb-5 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:pt-0 lg:pb-5"
-          >
+          <div className="studio-scroll flex-1 px-4 pt-1 pb-5 lg:min-h-0 lg:overflow-y-auto lg:px-[22px] lg:pt-0 lg:pb-5">
           {viewMode === 'answer' ? (
             /* Answer / Edit Form Panel */
             <div className="pt-5">
@@ -1907,70 +1880,63 @@ export function PollView({
                     </div>
                     <p className="mt-1 text-[#5e605c]">{t('poll.dupNameDesc')}</p>
                     <div className="mt-2.5 flex flex-wrap gap-2">
-                      <GlassButton
-                        type="button"
-                        tint={primaryTint}
-                        style={{ color: primaryColor }}
+                      <InkButton
+                        variant="primary"
+                        size="xs"
                         onClick={() => void performSubmit(true)}
-                        className="text-[11.5px] font-medium"
                       >
                         {t('poll.dupCreateNew')}
-                      </GlassButton>
+                      </InkButton>
                       {duplicateConflict.existingResponseId && (
-                        <GlassButton
-                          type="button"
+                        <InkButton
+                          variant="secondary"
+                          size="xs"
                           onClick={() => {
                             const existing = event.responses.find(
                               (r) => r.id === duplicateConflict.existingResponseId,
                             );
                             if (existing) startEditingResponse(existing);
                           }}
-                          className="text-[11.5px] font-medium"
                         >
                           {t('poll.dupEditExisting')}
-                        </GlassButton>
+                        </InkButton>
                       )}
                     </div>
                   </div>
                 )}
 
                 <div className="flex items-center gap-2 pt-1">
-                  <GlassButton
+                  <InkButton
                     type="submit"
-                    tint={primaryTint}
-                    style={
-                      {
-                        color: primaryColor,
-                        '--lg-button-height': '40px',
-                      } as React.CSSProperties
-                    }
+                    variant="primary"
+                    size="lg"
                     disabled={
                       saving ||
                       closed ||
                       !name.trim() ||
                       (totalSelected === 0 && !unavailableAll)
                     }
-                    className="flex-1 text-[14px] font-medium"
+                    className="flex-1"
                   >
                     {saving
                       ? t('poll.saveSaving')
                       : editingResponseId
                         ? t('poll.saveUpdate')
                         : t('poll.saveNew')}
-                  </GlassButton>
+                  </InkButton>
 
                   {editingResponseId && !closed && (
-                    <GlassButton
-                      type="button"
+                    <InkButton
+                      variant="secondary"
+                      size="lg"
+                      round
                       disabled={saving}
                       onClick={() => void handleDeleteResponse(editingResponseId)}
                       aria-label={t('poll.deleteResponseAria')}
                       title={t('poll.deleteResponseTitle')}
-                      style={{ '--lg-button-height': '40px' } as React.CSSProperties}
-                      className="lg-round"
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                    </GlassButton>
+                    </InkButton>
                   )}
                 </div>
               </form>
@@ -2028,31 +1994,30 @@ export function PollView({
           ) : event.resultsRestricted ? (
             <div className="space-y-4 pt-5">
               {!closed && (
-                <GlassButton
-                  type="button"
-                  tint={primaryTint}
-                  style={{ color: primaryColor, width: '100%' }}
+                <InkButton
+                  variant="primary"
+                  size="md"
                   onClick={() => onViewModeChange('answer')}
-                  className="text-[13px] font-medium"
+                  className="w-full"
                 >
                   <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
                   <span>
                     {mySavedResponse ? t('poll.tabEditAnswer') : t('poll.answerNowBtn')}
                   </span>
-                </GlassButton>
+                </InkButton>
               )}
               {personalEditUrl && (
-                <GlassButton
-                  type="button"
-                  style={{ width: '100%' }}
+                <InkButton
+                  variant="secondary"
+                  size="md"
                   onClick={() =>
                     void copyPlainText(personalEditUrl, t('poll.toastCopiedPersonalEdit'))
                   }
-                  className="text-[12.5px] font-medium"
+                  className="w-full"
                 >
                   <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
                   <span>{t('poll.copyPersonalEditLink')}</span>
-                </GlassButton>
+                </InkButton>
               )}
             </div>
           ) : (
@@ -2070,32 +2035,28 @@ export function PollView({
                           </strong>{' '}
                           {t('poll.answeredAs')}
                         </span>
-                        <GlassButton
-                          type="button"
-                          tint={primaryTint}
-                          style={{ color: primaryColor }}
+                        <InkButton
+                          variant="primary"
+                          size="xs"
                           onClick={() => startEditingResponse(mySavedResponse)}
-                          className="shrink-0 text-[12px] font-medium"
                         >
                           <Pencil className="h-3 w-3" strokeWidth={1.75} />
                           <span>{t('poll.tabEditAnswer')}</span>
-                        </GlassButton>
+                        </InkButton>
                       </>
                     ) : (
                       <>
                         <span className="text-[13px] text-[#5e605c]">
                           {t('poll.notAnsweredYet')}
                         </span>
-                        <GlassButton
-                          type="button"
-                          tint={primaryTint}
-                          style={{ color: primaryColor }}
+                        <InkButton
+                          variant="primary"
+                          size="xs"
                           onClick={() => onViewModeChange('answer')}
-                          className="shrink-0 text-[12px] font-medium"
                         >
                           <Pencil className="h-3 w-3" strokeWidth={1.75} />
                           <span>{t('poll.answerNowBtn')}</span>
-                        </GlassButton>
+                        </InkButton>
                       </>
                     )}
                   </div>
@@ -2228,25 +2189,19 @@ export function PollView({
                     </h3>
                     <div className="flex shrink-0 items-center gap-1.5">
                       {(isOrganizer || event.hasPasscode) && (
-                        <GlassButton
-                          type="button"
-                          tint={
+                        <InkButton
+                          variant={
                             event.decidedSlot === activeDetail.slotKey
-                              ? primaryTint
-                              : undefined
+                              ? 'primary'
+                              : 'secondary'
                           }
-                          style={
-                            event.decidedSlot === activeDetail.slotKey
-                              ? { color: primaryColor }
-                              : undefined
-                          }
+                          size="xs"
                           onClick={() =>
                             triggerOrganizerAction({
                               type: 'decide',
                               slotKey: activeDetail.slotKey,
                             })
                           }
-                          className="text-[11.5px] font-medium"
                         >
                           <Check className="h-3 w-3" strokeWidth={2} />
                           <span>
@@ -2254,17 +2209,18 @@ export function PollView({
                               ? t('poll.decidedBtnActive')
                               : t('poll.decideBtn')}
                           </span>
-                        </GlassButton>
+                        </InkButton>
                       )}
-                      <GlassButton
-                        type="button"
+                      <InkButton
+                        variant="secondary"
+                        size="xs"
+                        round
                         title={t('poll.icsDownloadTitle')}
                         aria-label={t('poll.icsDownloadAria')}
                         onClick={() => downloadIcsFile(event, activeDetail.slotKey)}
-                        className="lg-round"
                       >
                         <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      </GlassButton>
+                      </InkButton>
                     </div>
                   </div>
 

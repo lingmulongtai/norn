@@ -1,7 +1,6 @@
-import { refreshGlass } from '@glass-hq/liquid-glass';
-import { GlassButton } from '@glass-hq/liquid-glass/react';
 import { useEffect, useRef } from 'react';
 import { useI18n } from '../lib/i18n';
+import { InkButton } from './gooey';
 
 export type UnsavedContext = 'create' | 'edit' | 'answer';
 
@@ -24,7 +23,6 @@ export function UnsavedChangesDialog({
   useEffect(() => {
     if (!open) return;
     const raf = window.requestAnimationFrame(() => {
-      refreshGlass();
       stayRef.current?.focus();
     });
     const onKeyDown = (e: KeyboardEvent) => {
@@ -87,35 +85,17 @@ export function UnsavedChangesDialog({
         </p>
 
         <div className="mt-6 flex items-center justify-end gap-2">
-          <GlassButton
-            ref={stayRef}
-            type="button"
-            style={
-              {
-                '--lg-button-height': '38px',
-                '--lg-button-padding': '15px',
-              } as React.CSSProperties
-            }
-            onClick={onStay}
-            className="text-[13px] font-medium"
-          >
+          <InkButton ref={stayRef} variant="secondary" size="md" onClick={onStay}>
             {stayLabel}
-          </GlassButton>
-          <GlassButton
-            type="button"
-            tint="#cf3e36"
-            style={
-              {
-                color: '#ffffff',
-                '--lg-button-height': '38px',
-                '--lg-button-padding': '15px',
-              } as React.CSSProperties
-            }
+          </InkButton>
+          <InkButton
+            variant="danger"
+            size="md"
             onClick={onDiscard}
-            className="text-[13px] font-medium"
+            className="!bg-[#cf3e36] !text-white !shadow-none hover:opacity-90"
           >
             {t('unsaved.discard')}
-          </GlassButton>
+          </InkButton>
         </div>
       </div>
     </div>
