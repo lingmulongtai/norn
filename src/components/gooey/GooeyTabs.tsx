@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -102,6 +103,24 @@ export function GooeyTabs({
   const rafRef = useRef<number>(0);
   const lastTimeRef = useRef<number>(0);
   const initializedRef = useRef(false);
+
+  const dragRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    active: boolean;
+    grabOffsetX: number;
+    hoverValue: string | null;
+    suppressClickUntil: number;
+  }>({
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    active: false,
+    grabOffsetX: 0,
+    hoverValue: null,
+    suppressClickUntil: 0,
+  });
 
   const springRef = useRef({
     // target
@@ -245,10 +264,11 @@ export function GooeyTabs({
       lastTimeRef.current = now;
 
       const s = springRef.current;
+      const isDragging = dragRef.current.active;
 
-      // Fast leading spring
-      const lk = 430;
-      const ld = 31;
+      // Fast leading spring (even tighter while finger/pointer actively slides the pill)
+      const lk = isDragging ? 640 : 430;
+      const ld = isDragging ? 35 : 31;
       const lAx = (s.tx - s.lx) * lk - s.lvx * ld;
       const lAw = (s.tw - s.lw) * lk - s.lvw * ld;
       s.lvx += lAx * dt;
@@ -270,6 +290,7 @@ export function GooeyTabs({
       s.h = s.th;
 
       const settled =
+        !isDragging &&
         Math.abs(s.tx - s.lx) < 0.25 &&
         Math.abs(s.tw - s.lw) < 0.25 &&
         Math.abs(s.tx - s.rx) < 0.35 &&
@@ -375,6 +396,150 @@ export function GooeyTabs({
 
   useEffect(() => () => stopLoop(), [stopLoop]);
 
+  const resolveItemAtLocalX = useCallback(
+    (localX: number): { item: ParsedItem; rect: TabRect } | null => {
+      let best: { item: ParsedItem; rect: TabRect; dist: number } | null = null;
+      for (const item of items) {
+        if (item.disabled) continue;
+        const btn = btnRefs.current.get(item.value);
+        if (!btn) continue;
+        const left = btn.offsetLeft;
+        const width = btn.offsetWidth;
+        const rect: TabRect = {
+          x: left,
+          y: btn.offsetTop,
+          w: width,
+          h: btn.offsetHeight,
+        };
+        if (localX >= left && localX <= left + width) {
+          return { item, rect };
+        }
+        const center = left + width * 0.5;
+        const dist = Math.abs(localX - center);
+        if (!best || dist < best.dist) {
+          best = { item, rect, dist };
+        }
+      }
+      return best ? { item: best.item, rect: best.rect } : null;
+    },
+    [items],
+  );
+
+  const handleTrackPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || items.length < 2) return;
+    const track = trackRef.current;
+    if (!track) return;
+    const trackRect = track.getBoundingClientRect();
+    const localX = e.clientX - trackRect.left;
+    const s = springRef.current;
+
+    // Preserve grab position when starting on the active pill; otherwise center pill on finger
+    const onActivePill = localX >= s.lx && localX <= s.lx + s.lw;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+      grabOffsetX: onActivePill ? localX - s.lx : s.tw * 0.5,
+      hoverValue: value,
+      suppressClickUntil: dragRef.current.suppressClickUntil,
+    };
+  };
+
+  const handleTrackPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (d.pointerId !== e.pointerId) return;
+    const track = trackRef.current;
+    if (!track) return;
+
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+
+    if (!d.active) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        // Vertical scroll gesture on touch device — release immediately
+        d.pointerId = null;
+        return;
+      }
+      if (Math.abs(dx) < 6) return;
+      d.active = true;
+      try {
+        track.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if synthetic pointer
+      }
+    }
+
+    const trackRect = track.getBoundingClientRect();
+    const localX = e.clientX - trackRect.left;
+
+    // Find first and last enabled button bounds
+    let minLeft = Infinity;
+    let maxRight = -Infinity;
+    for (const item of items) {
+      if (item.disabled) continue;
+      const btn = btnRefs.current.get(item.value);
+      if (!btn) continue;
+      minLeft = Math.min(minLeft, btn.offsetLeft);
+      maxRight = Math.max(maxRight, btn.offsetLeft + btn.offsetWidth);
+    }
+    if (!Number.isFinite(minLeft) || !Number.isFinite(maxRight)) return;
+
+    const hit = resolveItemAtLocalX(localX);
+    const targetW = hit ? hit.rect.w : springRef.current.tw;
+    const desiredLeft = Math.max(
+      minLeft,
+      Math.min(maxRight - targetW, localX - d.grabOffsetX),
+    );
+
+    if (hit) {
+      d.hoverValue = hit.item.value;
+    }
+
+    const s = springRef.current;
+    s.tx = desiredLeft;
+    s.tw = targetW;
+
+    if (reducedMotionRef.current) {
+      s.lx = desiredLeft;
+      s.lw = targetW;
+      s.rx = desiredLeft;
+      s.rw = targetW;
+      applySvgGeometry(true);
+    } else {
+      startLoop();
+    }
+  };
+
+  const finishTrackDrag = (e: ReactPointerEvent<HTMLDivElement>, commit: boolean) => {
+    const d = dragRef.current;
+    if (d.pointerId !== e.pointerId) return;
+    const wasActive = d.active;
+    const nextVal = d.hoverValue;
+    d.pointerId = null;
+    d.active = false;
+    d.hoverValue = null;
+
+    if (!wasActive) return;
+
+    d.suppressClickUntil = performance.now() + 260;
+    const track = trackRef.current;
+    if (track && track.hasPointerCapture(e.pointerId)) {
+      try {
+        track.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+
+    if (commit && nextVal && nextVal !== value) {
+      onValueChange(nextVal);
+    } else {
+      // Snap spring back to current active tab
+      measureActive(false);
+    }
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
     const enabled = items.filter((it) => !it.disabled);
     if (enabled.length < 2) return;
@@ -408,10 +573,14 @@ export function GooeyTabs({
       ref={trackRef}
       role="tablist"
       aria-label={ariaLabel}
+      onPointerDown={handleTrackPointerDown}
+      onPointerMove={handleTrackPointerMove}
+      onPointerUp={(e) => finishTrackDrag(e, true)}
+      onPointerCancel={(e) => finishTrackDrag(e, false)}
       className={`gooey-tabs-track relative inline-flex select-none items-center rounded-full p-[3.5px] ${
         glass ? 'gooey-tabs-glass' : ''
       } ${className}`}
-      style={{ isolation: 'isolate' }}
+      style={{ isolation: 'isolate', touchAction: 'pan-y' }}
     >
       {/* Gooey Liquid Ink Pill SVG Layer */}
       <svg
@@ -476,6 +645,7 @@ export function GooeyTabs({
             disabled={item.disabled}
             tabIndex={active ? 0 : -1}
             onClick={() => {
+              if (performance.now() < dragRef.current.suppressClickUntil) return;
               if (!item.disabled && item.value !== value) {
                 onValueChange(item.value);
               }
