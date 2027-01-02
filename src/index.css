@@ -64,12 +64,12 @@
   --lg-switch-on: #f4f6f3;
   --goo-track: #232630;
   --goo-tab-ink: #f4f6f3;
-  --goo-surface: #222530;
-  --goo-fg: #f4f6f3;
-  --goo-fg-muted: rgba(244, 246, 243, 0.54);
-  --goo-hover: rgba(255, 255, 255, 0.1);
-  --goo-btn-subtle: rgba(255, 255, 255, 0.12);
-  --goo-shadow: rgba(0, 0, 0, 0.42);
+  --goo-surface: #f4f6f3;
+  --goo-fg: #14151a;
+  --goo-fg-muted: rgba(20, 21, 26, 0.52);
+  --goo-hover: rgba(20, 21, 26, 0.08);
+  --goo-btn-subtle: rgba(20, 21, 26, 0.1);
+  --goo-shadow: rgba(0, 0, 0, 0.52);
 }
 
 @layer base {
@@ -292,6 +292,10 @@
 :root[data-theme="dark"][data-has-cover="1"] .gooey-tabs-glass {
   background-color: rgba(35, 38, 48, 0.88);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.gooey-item-btn:hover {
+  background-color: var(--goo-hover);
 }
 
 /* Smooth Apple-spring height & opacity disclosure accordion */

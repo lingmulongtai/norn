@@ -515,7 +515,7 @@ export function GooeyMorphCard({
                         setOpen(false);
                         item.onSelect();
                       }}
-                      className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-white/10"
+                      className="gooey-item-btn flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors"
                       style={{
                         backgroundColor: item.active ? 'var(--goo-hover)' : undefined,
                       }}
