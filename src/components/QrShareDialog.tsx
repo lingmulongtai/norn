@@ -1,4 +1,4 @@
-import { Check, Copy, Share2, X } from 'lucide-react';
+import { Check, Copy, MessageCircle, Share2, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { useI18n } from '../lib/i18n';
@@ -168,13 +168,25 @@ export function QrShareDialog({
           </InkButton>
 
           {kind === 'answer' && (
-            <InkButton
-              variant="secondary"
-              size="md"
-              onClick={() => void copyText(inviteMessage, t('qr.toastCopiedInvite'))}
-            >
-              <span>{t('qr.copyInviteText')}</span>
-            </InkButton>
+            <>
+              <InkButton
+                variant="secondary"
+                size="md"
+                onClick={() => void copyText(inviteMessage, t('qr.toastCopiedInvite'))}
+              >
+                <span>{t('qr.copyInviteText')}</span>
+              </InkButton>
+              <InkButton
+                variant="secondary"
+                size="md"
+                href={`https://line.me/R/share?text=${encodeURIComponent(inviteMessage)}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.8} />
+                <span>{t('poll.lineShareBtn')}</span>
+              </InkButton>
+            </>
           )}
 
           {canNativeShare && (

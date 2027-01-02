@@ -1,0 +1,23 @@
+{
+  "name": "norn — スケジューリング・日程調整",
+  "short_name": "norn",
+  "description": "登録不要・URL共有だけで使える溶け合う日程調整アプリ",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f9fbf8",
+  "theme_color": "#17161b",
+  "icons": [
+    {
+      "src": "/norn-logo-120.png",
+      "sizes": "120x120",
+      "type": "image/png"
+    },
+    {
+      "src": "/norn-logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

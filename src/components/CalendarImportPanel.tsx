@@ -8,6 +8,7 @@ import {
   Sparkles,
   Trash2,
   Wand2,
+  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -42,6 +43,26 @@ interface CalendarImportPanelProps {
 
 type SourceTab = 'ical' | 'file' | 'sample';
 
+interface CalendarSourceEntry {
+  id: string;
+  label: string;
+  events: ExternalCalendarEvent[];
+}
+
+function mergeCalendarSources(sources: CalendarSourceEntry[]): ExternalCalendarEvent[] {
+  const seen = new Set<string>();
+  const merged: ExternalCalendarEvent[] = [];
+  for (const src of sources) {
+    for (const ev of src.events) {
+      const sig = `${ev.startMs}:${ev.endMs}:${ev.title}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      merged.push(ev);
+    }
+  }
+  return merged.sort((a, b) => a.startMs - b.startMs);
+}
+
 export function CalendarImportPanel({
   event,
   importedEvents,
@@ -73,7 +94,44 @@ export function CalendarImportPanel({
   const [showGuide, setShowGuide] = useState(false);
   const [busyLoading, setBusyLoading] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
+  const [sources, setSources] = useState<CalendarSourceEntry[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Sync internal multi-source list if parent cleared importedEvents externally
+  useEffect(() => {
+    if (importedEvents.length === 0 && sources.length > 0) {
+      setSources([]);
+    }
+  }, [importedEvents.length, sources.length]);
+
+  const commitSource = (id: string, label: string, parsed: ExternalCalendarEvent[]) => {
+    const nextSources = [
+      ...sources.filter((s) => s.id !== id),
+      { id, label, events: parsed },
+    ];
+    setSources(nextSources);
+    const merged = mergeCalendarSources(nextSources);
+    const summaryLabel =
+      nextSources.length === 1
+        ? label
+        : t('cal.sourcesCount', { count: nextSources.length });
+    onEventsLoaded(merged, summaryLabel);
+  };
+
+  const removeSource = (id: string) => {
+    const nextSources = sources.filter((s) => s.id !== id);
+    setSources(nextSources);
+    if (nextSources.length === 0) {
+      onClearImported();
+      return;
+    }
+    const merged = mergeCalendarSources(nextSources);
+    const summaryLabel =
+      nextSources.length === 1
+        ? nextSources[0].label
+        : t('cal.sourcesCount', { count: nextSources.length });
+    onEventsLoaded(merged, summaryLabel);
+  };
 
   const hasImported = importedEvents.length > 0;
 
@@ -88,7 +146,13 @@ export function CalendarImportPanel({
       const { startMs, endMs } = getEventCalendarWindow(event);
       const parsed = await fetchIcalFromUrl(icalUrl, startMs, endMs, locale);
       setSavedIcalUrl(icalUrl);
-      onEventsLoaded(parsed, 'iCal URL');
+      let hostLabel = 'iCal URL';
+      try {
+        hostLabel = `iCal (${new URL(icalUrl.trim().replace(/^webcal:\/\//i, 'https://')).hostname.replace(/^www\./, '')})`;
+      } catch {
+        // keep default label
+      }
+      commitSource(`ical:${icalUrl.trim()}`, hostLabel, parsed);
       onToast(t('cal.toastLoadedEvents', { count: parsed.length }));
     } catch (err) {
       onToast(err instanceof Error ? err.message : t('cal.toastLoadFailed'));
@@ -109,7 +173,7 @@ export function CalendarImportPanel({
       setCustomGoogleClientId(cid);
       const { startMs, endMs } = getEventCalendarWindow(event);
       const parsed = await fetchGoogleCalendarEvents(cid, startMs, endMs, locale);
-      onEventsLoaded(parsed, t('cal.googleCalendarLabel'));
+      commitSource('google', t('cal.googleCalendarLabel'), parsed);
       onToast(t('cal.toastGoogleLoaded', { count: parsed.length }));
     } catch (err) {
       onToast(err instanceof Error ? err.message : t('cal.toastGoogleFailed'));
@@ -135,7 +199,7 @@ export function CalendarImportPanel({
         file.name,
         t('cal.busyFallbackTitle'),
       );
-      onEventsLoaded(parsed, file.name);
+      commitSource(`file:${file.name}`, file.name, parsed);
       onToast(t('cal.toastFileLoaded', { file: file.name, count: parsed.length }));
     } catch {
       onToast(t('cal.toastFileFailed'));
@@ -146,7 +210,7 @@ export function CalendarImportPanel({
 
   const handleLoadSample = () => {
     const sample = buildSampleCalendarEvents(event, locale);
-    onEventsLoaded(sample, t('cal.sampleSourceLabel'));
+    commitSource('sample', t('cal.sampleSourceLabel'), sample);
     onToast(t('cal.toastSampleLoaded', { count: sample.length }));
   };
 
@@ -414,13 +478,41 @@ export function CalendarImportPanel({
                   </span>
                   <button
                     type="button"
-                    onClick={onClearImported}
+                    onClick={() => {
+                      setSources([]);
+                      onClearImported();
+                    }}
                     className="inline-flex cursor-pointer items-center gap-1 text-[11.5px] text-[#8a8d87] hover:text-[#17161b]"
                   >
                     <Trash2 className="h-3 w-3" strokeWidth={1.75} />
                     <span>{t('cal.clearLink')}</span>
                   </button>
                 </div>
+
+                {/* Multi-calendar active sources chips */}
+                {sources.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {sources.map((src) => (
+                      <span
+                        key={src.id}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#ebedea] px-2.5 py-0.5 text-[11px] font-medium text-[#17161b]"
+                      >
+                        <span className="max-w-[140px] truncate">{src.label}</span>
+                        <span className="text-[10px] text-[#8a8d87] tabular-nums">
+                          ({src.events.length})
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={t('common.delete')}
+                          onClick={() => removeSource(src.id)}
+                          className="cursor-pointer text-[#8a8d87] hover:text-[#17161b]"
+                        >
+                          <X className="h-3 w-3" strokeWidth={2} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 {/* Buffer & All-day options using native Liquid Glass controls */}
                 <div className="space-y-2.5 rounded-xl bg-[#f4f5f2] px-3 py-2.5">
